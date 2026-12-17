@@ -1,0 +1,24 @@
+{
+  "설명": "push 직전 검사에서 에이전트 브랜치(agent/)의 범위를 확인할 때 쓴다. roles는 역할마다 바꿀 수 있는 폴더, members는 에이전트 브랜치를 push하는 GitHub 계정의 로그인마다 맡은 역할 목록이다. 예: \"members\": {\"github-login\": [\"backend\", \"common\"]}. common은 공용 폴더(libs, scripts)를 맡는 역할의 예시이고, 맡을 사람에게만 붙인다. 담당이 바뀌면 하네스 저장소에서 이 파일을 고친다.",
+  "roles": {
+    "backend": [
+      "web"
+    ],
+    "data": [
+      "data-pipeline"
+    ],
+    "ml": [
+      "ml",
+      "mlops"
+    ],
+    "infra": [
+      "infra",
+      "mlops/deploy"
+    ],
+    "common": [
+      "libs",
+      "scripts"
+    ]
+  },
+  "members": {}
+}
