@@ -37,7 +37,7 @@
 1. **두 저장소를 같은 폴더에 받음**
    - 작업할 폴더에서 아래를 실행한다. GitHub 로그인 창이 뜨면 로그인한다.
    - `git clone https://github.com/encore-ai-campus/MLO01-FINAL-5TEAM.git`
-   - `git clone <하네스 저장소 주소> team-harness` (주소는 PM에게 받는다)
+   - `git clone https://github.com/Ducks-Lee/team-harness.git team-harness`
 2. **팀 저장소는 dev 브랜치로**
    - `cd MLO01-FINAL-5TEAM`
    - `git switch dev`
