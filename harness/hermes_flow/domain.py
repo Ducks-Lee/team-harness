@@ -192,18 +192,24 @@ def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_
                     limit: int = MAX_CANDIDATES) -> list[str]:
     if not ready and not held:
         return []
-    lines = ["**할 일 후보** (\"1 시작\", \"1, 2 시작\"처럼 답하면 시작한다)"]
+    # Discord는 표를 그리지 못하므로 제목과 들여쓴 목록으로 보낸다. 한 줄에 정보 하나씩 둔다.
+    lines = ["📋 **할 일 후보** — 시작하려면 `1 시작` 또는 `1, 2 시작`", ""]
+    if ready:
+        lines.append("✅ **시작할 수 있음**")
     for i, task in enumerate(ready[:limit], 1):
         sections = parse_sections(task.description_html)
         due = task.target_date[5:10] if task.target_date else "없음"
         written = scope_of(sections)
         scope = ", ".join(written) if written else ", ".join(role_folders) + "(역할 폴더)"
-        lines.append(f"{i}. [{task.ref}] {task.name} · 마감 {due} · 완료 기준 {len(sections.get('완료 기준'))}개 "
-                     f"· 선행 끝남 · 손댈 폴더 {scope}")
+        lines.append(f"{i}. **{task.ref}** {task.name}")
+        lines.append(f"   - 마감 {due} · 완료 기준 {len(sections.get('완료 기준'))}개 · 고칠 폴더 {scope}")
     if not ready:
-        lines.append("지금 시작할 수 있는 후보가 없다.")
+        lines.append("✅ 지금 시작할 수 있는 후보가 없다.")
+    if held:
+        lines += ["", f"⏸ **보류 {len(held)}건** — 태스크를 고치면 후보가 된다"]
     for task, reasons in held:
-        lines.append(f"보류 [{task.ref}] {task.name}: {'; '.join(reasons)}")
+        lines.append(f"- **{task.ref}** {task.name}")
+        lines += [f"  - {r}" for r in reasons]
     return lines
 
 

@@ -79,11 +79,14 @@ def test_candidate_lines_limit_scope_and_empty():
     ready, _ = d.pick_candidates([task(i) for i in range(1, 8)], "me", "agent", {"todo"}, {})
     assert len(ready) == 7  # 순위 전체. 알림에서만 5개로 자른다
     lines = d.candidate_lines(ready, [], ("web", "libs"))
-    assert len(lines) == 6 and lines[1].startswith("1. [T-1]") and "마감 12-24" in lines[1]
-    assert "손댈 폴더 web/recommendation_api/main.py" in lines[1]
+    assert len(lines) == 3 + 5 * 2 and lines[3] == "1. **T-1** 태스크1" and "마감 12-24" in lines[4]
+    assert "고칠 폴더 web/recommendation_api/main.py" in lines[4]
     blank = task(9, description_html=GOOD.split("<h2>손댈 범위")[0])
-    assert "손댈 폴더 web, libs(역할 폴더)" in d.candidate_lines([blank], [], ("web", "libs"))[1]
+    assert "고칠 폴더 web, libs(역할 폴더)" in d.candidate_lines([blank], [], ("web", "libs"))[4]
     assert d.candidate_lines([], []) == []
+    held = d.candidate_lines([], [(task(8), ["확인 방법이 비었다", "선행 태스크가 끝나지 않았다: T-3"])])
+    assert held[-3:] == ["- **T-8** 태스크8", "  - 확인 방법이 비었다", "  - 선행 태스크가 끝나지 않았다: T-3"]
+    assert "보류 1건" in held[-4] and "후보가 없다" in held[2]
 
 
 def test_scope_field_new_name_and_blank():
@@ -326,7 +329,7 @@ def make_flow(tasks, now=NOW):
 def test_flow_candidates_then_start_by_number():
     flow, plane, git, store = make_flow([task(1, priority="low"), task(2, priority="high")])
     lines = flow.candidates()
-    assert lines[1].startswith("1. [T-2]") and store.data["last_candidates"] == ["T-2", "T-1"]
+    assert "1. **T-2** 태스크2" in lines and store.data["last_candidates"] == ["T-2", "T-1"]
     assert "담당자만" in flow.handle("1 시작", "2")[0] and not git.calls
     out = flow.handle("1 시작", "1")
     assert "시작했다" in out[0] and ("worktree", "agent/t-2", "dev") in git.calls
