@@ -558,7 +558,7 @@ def test_install_plans():
     assert [j["name"] for j in jobs] == ["팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 하네스 받기", "팀 자동 시작"]
     assert "discord:10" in jobs[0]["args"] and "--no-agent" in jobs[0]["args"]
     mcp = install.plan_mcp(parse_team(TEAM))
-    assert mcp[-2:] == ["--args", "plane-mcp-server"] and "PLANE_API_KEY=${PLANE_API_KEY}" in mcp
+    assert mcp[-4:] == ["--args", "--python", "3.12", "plane-mcp-server"] and "PLANE_API_KEY=${PLANE_API_KEY}" in mcp
     assert "sys.executable" in install.plan_script(Path("C:/h/cli.py"), "sync")
 
 

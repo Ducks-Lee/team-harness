@@ -84,11 +84,15 @@ def plan_cron(member: cfg.Member) -> list[dict]:
     ]
 
 
+MCP_PYTHON = "3.12"
+
+
 def plan_mcp(team: cfg.Team) -> list[str]:
     # --args는 뒤의 값을 모두 먹으므로 맨 뒤에 둔다.
+    # Python 판을 정한다: uvx가 free-threaded 판(3.14t)을 고르면 pywin32 휠이 없어 서버를 설치하지 못한다.
     return ["mcp", "add", "plane", "--command", "uvx",
             "--env", "PLANE_API_KEY=${PLANE_API_KEY}", f"PLANE_BASE_URL={team.plane_base_url}",
-            f"PLANE_WORKSPACE_SLUG={team.workspace}", "--args", "plane-mcp-server"]
+            f"PLANE_WORKSPACE_SLUG={team.workspace}", "--args", "--python", MCP_PYTHON, "plane-mcp-server"]
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
