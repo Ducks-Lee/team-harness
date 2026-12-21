@@ -11,11 +11,45 @@
 | 3장 | 코딩 에이전트, Docker, GitHub CLI 설치 | 20분 |
 | 4장 | Hermes 설치와 ChatGPT(Codex) 구독 연결 | 15분 |
 | 5장 | Discord 봇과 채널 연결 | 20분 |
-| 6장 | Plane 접속 정보 넣기 | 10분 |
+| 6장 | Plane 키와 태스크 흐름 설치 | 10분 |
 | 7장 | push 직전 검사 설치와 첫 실행 | 10분 |
 | 8장 | 세션 시작 훅 신뢰 | 2분 |
 | 9장 | 설치 점검 명령 실행 | 1분 |
-| 10장 | 코딩 에이전트에게 설치를 맡길 때 | - |
+| 10장 | 대화 기록 수집(동의한 팀원만) | 15분 |
+
+## 설치 방법: 에이전트에게 맡기기(추천) 또는 직접 따라 하기
+
+**방법 A. 코딩 에이전트에게 맡기기(추천)**
+
+1. **직접 할 일 세 가지**
+   - 1장 준비물(Git, Python)을 설치한다.
+   - 3.1(Claude Code) 또는 3.2(Codex CLI) 가운데 하나를 설치하고 로그인한다.
+   - 2장 1번대로 두 저장소를 받는다.
+2. **팀 저장소 폴더에서 에이전트를 열고 아래 안내문을 붙여 넣는다**
+   - 에이전트가 2장부터 9장까지 설치하고, 로그인·토큰·키 입력처럼 사람이 할 단계에서 멈춰 알려 준다.
+
+````text
+하네스 저장소의 INSTALL.md를 처음부터 끝까지 읽고, 내 Windows PC에 2장부터 9장까지 순서대로 설치해 줘. 이미 된 단계(저장소 받기, 지금 쓰는 코딩 에이전트 설치와 로그인)는 확인만 하고 건너뛴다.
+
+규칙
+1. 각 장의 명령은 INSTALL.md에 적힌 그대로 실행한다. 명령을 바꾸거나 지어내지 않는다.
+2. 아래는 내가 직접 해야 하는 일이다. 해당 단계에 오면 멈추고, 무엇을 해야 하는지 알려 준 뒤 내가 끝났다고 답할 때까지 기다린다.
+   - claude 로그인, codex 로그인, hermes auth add openai-codex의 ChatGPT 로그인(브라우저 인증)
+   - gh auth login(GitHub 브라우저 인증), Docker Desktop 첫 실행 때 나오는 약관 동의
+   - Discord 앱 만들기, 봇 토큰 복사, 봇 초대
+   - hermes gateway setup(봇 토큰을 입력하므로 내 PowerShell 창에서 직접 실행한다)
+   - Plane API 키 만들기와 PLANE_API_KEY 환경 변수 넣기, PM에게 팀 설정 파일 받기
+   - 에이전트 첫 실행 때 나오는 세션 훅 신뢰 승인
+3. 토큰, API 키, 웹훅 주소는 대화, 파일, 커밋, 로그에 쓰지 않는다. 내가 값을 알려 주겠다고 해도 받지 말고, 내가 직접 입력할 명령만 알려 준다.
+4. 관리자 권한이 필요하거나 이미 설치된 프로그램을 지워야 하면 멈추고 먼저 묻는다.
+5. 각 장이 끝나면 확인 명령(--version, hermes doctor 등)을 실제로 실행해 결과를 보여 준다. 실행하지 않은 것을 됐다고 말하지 않는다.
+6. 마지막에 팀 저장소 루트에서 python $env:HARNESS_HOME\harness\setup_check.py를 실행하고 출력을 그대로 보여 준다. [실패]가 남았으면 고치는 방법대로 고치고 다시 실행한다. [확인 못 함]은 내가 직접 확인할 일로 목록을 만들어 알려 준다.
+7. git push, 원격 저장소 변경, 브랜치 변경은 하지 않는다.
+8. 설치가 끝날 때까지(9장 점검의 [실패]가 0이 될 때까지) 봇에게 태스크 시작을 지시하지 않고, Plane 태스크 상태·라벨·댓글을 바꾸지 않고, push하지 않는다. 6장 설치 스크립트는 먼저 --dry-run으로 돌려 바꿀 것을 보여 준 뒤 실행한다.
+9. 10장(대화 기록 수집)은 하지 않는다. 내가 직접 동의하고 켠다.
+````
+
+**방법 B. 직접 따라 하기**: 1장부터 9장까지 순서대로 따라 한다.
 
 ## 1. 준비물
 
@@ -90,7 +124,7 @@ Claude Code와 Codex CLI 중 구독하고 있는 것을 하나 이상 설치한�
 2. **로그인**
    - `gh auth login --web`을 실행하고 브라우저에서 GitHub 계정으로 승인한다.
    - 로그인 상태 확인: `gh auth status`
-   - 검사를 통과한 커밋에 통과 표시를 붙일 때와, 에이전트 브랜치의 역할 폴더를 확인할 때 내 GitHub 계정을 쓴다.
+   - 검사를 통과한 커밋에 통과 표시를 붙일 때와, push한 브랜치의 역할 폴더를 확인할 때 내 GitHub 계정을 쓴다.
 
 ## 4. Hermes 설치와 구독 연결
 
@@ -142,16 +176,15 @@ Claude Code와 Codex CLI 중 구독하고 있는 것을 하나 이상 설치한�
 1. **내 전용 채널 확인**
    - 팀 Discord 서버에서 내 담당자 채널의 이름을 확인한다. 채널이 없으면 PM에게 만들어 달라고 한다.
    - 봇이 그 채널을 읽고 쓸 수 있게 채널 권한에서 내 봇을 추가한다.
-2. **ID 복사**
-   - Discord 설정 > 고급에서 개발자 모드를 켠다.
-   - 내 이름을 우클릭해 "사용자 ID 복사", 기획자 이름을 우클릭해 "사용자 ID 복사", 내 채널을 우클릭해 "채널 ID 복사"를 한다.
+2. **내 ID는 PM이 팀 설정 파일에 넣음**
+   - 내 Discord 사용자 ID, 내 채널 ID, 기획자 ID는 PM이 팀 설정 파일(6장)에 넣어 준다. 직접 복사할 필요가 없다.
 3. **Hermes에 연결**
    - `hermes gateway setup`을 실행하고 Discord를 고른다. 토큰을 물으면 5.1의 4번에서 복사한 토큰을 붙여 넣는다.
    - 설정은 Hermes 데이터 폴더(`%LOCALAPPDATA%\hermes`)의 `.env` 파일에 저장된다. 나(봇을 만든 사람)는 자동으로 허용 사용자에 들어간다.
-   - Home channel ID를 물으면 비워 두고 Enter를 누른다. 4번에서 넣는다.
+   - Home channel ID를 물으면 비워 두고 Enter를 누른다. 6장 설치 스크립트가 넣는다.
    - 설정이 끝나면 게이트웨이가 바로 켜진다.
 4. **내 글과 기획자 글만 받게 제한**
-   - `.env` 파일에 아래 이름의 값을 채운다. 사용자 ID는 쉼표로 이어 적는다.
+   - 6장 설치 스크립트가 `.env`에 아래 세 값을 넣는다. 손으로 고치지 않는다.
    - `DISCORD_ALLOWED_USERS`: 내 사용자 ID와 기획자 사용자 ID
    - `DISCORD_ALLOWED_CHANNELS`: 내 채널 ID
    - `DISCORD_HOME_CHANNEL`: 내 채널 ID(Hermes가 먼저 알림을 보내는 곳)
@@ -169,21 +202,33 @@ Claude Code와 Codex CLI 중 구독하고 있는 것을 하나 이상 설치한�
    - 봇이 위험할 수 있는 명령을 실행하려 하면 "needs your OK" 카드가 뜬다. 5분 안에 누르지 않으면 그 명령은 실행되지 않는다.
    - Allow Once는 이번 한 번만, Allow Session은 이 대화 동안 허용한다. Always Allow는 누르지 않는다.
 
-## 6. Plane 접속 정보
+## 6. Plane 키와 태스크 흐름 설치
 
-Hermes는 Plane에서 태스크를 읽고, 태스크 상태와 댓글을 바꾼다. 접속 정보는 환경 변수 두 개로 넣는다.
+Hermes가 할 일 후보를 알리고, 태스크를 시작하고, 승인 뒤 push·PR을 하게 만든다. 설치 스크립트 하나가 Hermes 설정을 한 번에 맞춘다.
 
-1. **Plane API 키 만들기**
+1. **Plane API 키를 환경 변수로**
    - Plane에 로그인해 내 프로필 설정의 API 토큰 화면에서 키를 만든다(화면 이름은 Plane 버전마다 다를 수 있다).
-2. **Plane 주소 받기**
-   - 팀 Plane의 주소(예: `https://` 로 시작하는 주소)는 PM에게 받는다.
-3. **환경 변수로 저장**
-   - 아래 두 줄을 PowerShell에서 실행하되, 따옴표 안을 내 값으로 바꾼다.
-   - `[Environment]::SetEnvironmentVariable("PLANE_API_KEY", "여기에 키", "User")`
-   - `[Environment]::SetEnvironmentVariable("PLANE_BASE_URL", "여기에 주소", "User")`
+   - `[Environment]::SetEnvironmentVariable("PLANE_API_KEY", "여기에 키", "User")`를 실행하되, 따옴표 안을 내 키로 바꾼다.
    - 새 PowerShell을 열어야 적용된다. 키는 채팅, 문서, 커밋에 붙여 넣지 않는다.
-4. **Hermes가 Plane을 읽는 방법**
-   - 공식 문서 확인 필요: Hermes 공식 문서에서 Plane 연결 방식을 확인하지 못했다. 팀의 PC Hermes 설정이 정해지면 이 절에 적는다.
+   - push 직전 검사도 이 키로 태스크의 '고칠 폴더'를 읽는다. 역할 폴더 밖 파일을 고치는 태스크는 브랜치 이름이나 커밋 메시지에 태스크 번호를 넣는다.
+2. **팀 설정 파일 받기**
+   - PM에게 팀 설정 파일(`team.json`)을 받아 팀 저장소 밖, 예를 들어 `C:\work\team.json`에 둔다.
+   - 이 파일에는 Plane 주소, 팀원별 Discord ID와 채널 ID, Plane 사용자 ID가 들어 있다. 비밀값은 없지만 팀 밖에 공유하지 않는다.
+   - 형식은 하네스 저장소 `harness/templates/team.example.json`에 있다.
+3. **먼저 바꿀 것만 보기**
+   - `python $env:HARNESS_HOME\harness\hermes_flow\install.py --team C:\work\team.json --team-repo C:\work\MLO01-FINAL-5TEAM --dry-run`
+   - 내 GitHub 로그인은 GitHub CLI로 알아낸다. 다르면 `--me <로그인>`을 붙인다.
+4. **설치**
+   - 같은 명령에서 `--dry-run`을 빼고 실행한다. 기존 파일은 고치기 전에 같은 폴더에 `.bak-<시각>` 이름으로 남는다.
+   - 하는 일: Hermes `.env`의 Discord 허용값, 상시 지시 파일(`SOUL.md`), Plane 연결, 예약 작업 네 개(아침 9시 후보 알림, 10분마다 PR 병합 확인, 5분마다 생존 신호, 30분마다 자동 시작 확인).
+   - Plane 연결과 예약 작업이 실제로 등록됐는지 확인하고, 하나라도 빠지면 `[실패]`와 함께 종료 코드 1로 끝난다. 원인을 고쳐 다시 실행하면 이미 된 것은 건너뛴다.
+   - 내 GitHub 계정이 하네스 `harness/roles.json`에 없으면 설치하지 않는다. PM에게 역할을 넣어 달라고 한다.
+   - 팀 저장소 폴더의 git 설정 `harness.baseBranch`를 팀 설정 파일의 기준 브랜치로 맞춘다. push 직전 검사와 Hermes가 같은 기준으로 검사하게 하기 위해서다.
+   - 태스크별 작업 폴더는 팀 저장소 옆 `agent-work` 폴더에 생긴다. 바꾸려면 `--worktree-root <폴더>`를 붙인다.
+5. **다시 켜고 확인**
+   - `hermes gateway restart`로 Hermes를 다시 켠다.
+   - `hermes cron list`에 "팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 자동 시작"이 보이면 된다.
+   - 내 채널에서 봇에게 "후보"라고 보내면 할 일 후보가 온다.
 
 ## 7. push 직전 검사 설치와 첫 실행
 
@@ -218,25 +263,27 @@ Hermes는 Plane에서 태스크를 읽고, 태스크 상태와 댓글을 바꾼�
 3. **[확인 못 함]은 직접 확인**
    - 세션 훅 신뢰 승인(8장), Hermes의 ChatGPT 로그인(`hermes auth status openai-codex`), Discord 봇 연결(`hermes gateway status`)은 공식 문서에 자동 판정 기준이 없어 직접 본다.
 
-## 10. 코딩 에이전트에게 설치를 맡길 때
+## 10. 대화 기록 수집(동의한 팀원만)
 
-Claude Code나 Codex에게 설치를 시킬 수 있다. 아래 안내문을 에이전트에게 붙여 넣는다. 로그인, 토큰, 키 입력은 사람이 직접 한다.
+**대화 기록 수집에 동의하기 전에는 이 장의 어떤 단계도 하지 않는다.** 켜지 않아도 다른 기능은 모두 그대로 돈다.
 
-````text
-하네스 저장소의 INSTALL.md를 처음부터 끝까지 읽고, 내 Windows PC에 2장부터 9장까지 순서대로 설치해 줘.
+켜면 이 PC에서 팀 저장소와 Hermes 작업 폴더에서 나눈 Claude Code·Codex 대화를 하루 한 번 모아, 비밀값을 가린 뒤 팀 공유 폴더에 올린다. PM PC가 이 대화로 팀 맥락 문서 변경안(PR)을 만든다. 무엇을 모으고 무엇을 가리는지는 켜는 명령이 먼저 보여 준다.
 
-규칙
-1. 각 장의 명령은 INSTALL.md에 적힌 그대로 실행한다. 명령을 바꾸거나 지어내지 않는다.
-2. 아래는 내가 직접 해야 하는 일이다. 해당 단계에 오면 멈추고, 무엇을 해야 하는지 알려 준 뒤 내가 끝났다고 답할 때까지 기다린다.
-   - claude 로그인, codex 로그인, hermes auth add openai-codex의 ChatGPT 로그인(브라우저 인증)
-   - gh auth login(GitHub 브라우저 인증), Docker Desktop 첫 실행 때 나오는 약관 동의
-   - Discord 앱 만들기, 봇 토큰 복사, 봇 초대, 사용자·채널 ID 복사
-   - hermes gateway setup(봇 토큰을 입력하므로 내 PowerShell 창에서 직접 실행한다)
-   - Plane API 키 만들기와 Plane 주소 받기
-   - 에이전트 첫 실행 때 나오는 세션 훅 신뢰 승인
-3. 토큰, API 키, 웹훅 주소는 대화, 파일, 커밋, 로그에 쓰지 않는다. 내가 값을 알려 주겠다고 해도 받지 말고, 내가 직접 입력할 명령만 알려 준다.
-4. 관리자 권한이 필요하거나 이미 설치된 프로그램을 지워야 하면 멈추고 먼저 묻는다.
-5. 각 장이 끝나면 확인 명령(--version, hermes doctor 등)을 실제로 실행해 결과를 보여 준다. 실행하지 않은 것을 됐다고 말하지 않는다.
-6. 마지막에 팀 저장소 루트에서 python $env:HARNESS_HOME\harness\setup_check.py를 실행하고 출력을 그대로 보여 준다. [실패]가 남았으면 고치는 방법대로 고치고 다시 실행한다. [확인 못 함]은 내가 직접 확인할 일로 목록을 만들어 알려 준다.
-7. git push, 원격 저장소 변경, 브랜치 변경은 하지 않는다.
-````
+1. **Nextcloud 동기화 프로그램 설치(Windows)**
+   - https://nextcloud.com/install/#install-clients 에서 Windows용 데스크톱 프로그램을 받아 설치한다.
+   - 팀 공유 폴더 주소는 PM에게 받는다. 프로그램을 처음 켜면 그 주소를 넣고, 브라우저에서 내 Nextcloud 계정으로 로그인해 연결을 허용한다.
+   - 동기화할 폴더 선택 화면에서 팀이 쓰는 공유 폴더를 고른다. 로컬 폴더 위치는 기본값(예: `C:\Users\<내 이름>\Nextcloud`)을 써도 된다.
+2. **보관 폴더 경로 확인**
+   - 동기화가 끝나면 탐색기에서 공유 폴더 안의 대화 기록 보관 폴더(예: `<Nextcloud 폴더>\share\ai-chat-logs`)가 보이는지 확인한다. 폴더 이름은 PM에게 확인한다.
+   - PowerShell에서 `Test-Path "<보관 폴더 경로>"`가 `True`를 출력하면 된다.
+3. **켜기(동의한 뒤)**
+   - 설정 한 줄: 보관 폴더 경로. 명령 하나: `python $env:HARNESS_HOME\harness\team_context\cli.py enable --archive-dir "<보관 폴더 경로>"`
+   - 명령이 모으는 것, 가리는 것, 올리는 곳, 끄는 법을 보여 준다. 읽고 동의하면 `동의`를 입력한다.
+   - 팀원 이름과 모을 폴더는 6장의 태스크 흐름 설정(GitHub 계정, 팀 저장소 폴더, Hermes 작업 폴더)에서 가져온다. 6장을 하지 않았으면 `--member <GitHub 계정> --repo <팀 저장소 폴더>`를 붙인다.
+   - 켜면 작업 스케줄러에 `team-context-collect`가 등록돼 매일 18시에 모은다. 시각을 바꾸려면 `--at 20:00`을 붙인다.
+   - 바로 한 번 모아 보려면 `python $env:HARNESS_HOME\harness\team_context\cli.py collect`를 실행한다.
+4. **상태 확인**
+   - `python $env:HARNESS_HOME\harness\team_context\cli.py status` 또는 9장 점검의 "대화 기록 수집" 줄에서 켜짐·꺼짐, 보관 폴더, 마지막 모은 시각을 본다.
+5. **끄기**
+   - `python $env:HARNESS_HOME\harness\team_context\cli.py disable`을 실행하면 작업 스케줄러에서 지우고 더는 모으지 않는다.
+   - 이미 올린 파일은 지우지 않는다. 지우려면 보관 폴더 안의 내 폴더를 직접 지운다.

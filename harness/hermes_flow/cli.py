@@ -1,0 +1,140 @@
+"""명령줄 입구(표현 계층). Hermes와 예약 작업이 부른다.
+
+  python <하네스>/harness/hermes_flow/cli.py candidates              할 일 후보(아침, 태스크가 끝날 때)
+  python <하네스>/harness/hermes_flow/cli.py handle "1 시작" --by <말한 사람 Discord ID>   담당자 채널의 말을 그대로 넘김
+  python <하네스>/harness/hermes_flow/cli.py approve <태스크> --by <Discord ID>            승인(검수한 커밋 push, PR)
+  python <하네스>/harness/hermes_flow/cli.py request-changes <태스크> --by <Discord ID> --note "<내용>"
+  python <하네스>/harness/hermes_flow/cli.py auto-start <태스크>      자동 시작(켜져 있는지 다시 확인한 뒤 시작)
+  python <하네스>/harness/hermes_flow/cli.py restart <태스크>         테스트부터 새 브랜치에서 다시(이전 작업은 남김)
+  python <하네스>/harness/hermes_flow/cli.py ready <태스크> --summary-file <파일>   검수 요청
+  python <하네스>/harness/hermes_flow/cli.py need-human <태스크> --reason "<이유>"
+  python <하네스>/harness/hermes_flow/cli.py sync                    PR 병합 → Plane 완료, 작업 폴더 정리
+  python <하네스>/harness/hermes_flow/cli.py auto-pick               자동 시작할 태스크 번호(없으면 빈 출력)
+  python <하네스>/harness/hermes_flow/cli.py heartbeat               생존 신호
+  python <하네스>/harness/hermes_flow/cli.py reserve cluster --hours 0.5 --purpose "부하 시험" [--task <태스크>]
+  python <하네스>/harness/hermes_flow/cli.py release cluster
+  python <하네스>/harness/hermes_flow/cli.py status [<태스크>]        팀 진행 상황(태스크를 주면 그 태스크 단계)
+출력이 비면 보낼 것이 없다는 뜻이다(예약 작업이 조용히 끝난다).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from harness.hermes_flow import settings as cfg
+from harness.hermes_flow.flow import Flow
+
+
+def build_flow() -> Flow:
+    from harness.hermes_flow.gitops import GitOps
+    from harness.hermes_flow.plane import PlaneClient
+    from harness.hermes_flow.store import Store
+    s = cfg.load_settings()
+    t = s.team
+    plane = PlaneClient(t.plane_base_url, t.workspace, t.project_id, t.project_identifier, cfg.plane_api_key())
+    return Flow(s, plane, GitOps(ROOT), Store(cfg.flow_home()))
+
+
+def session_actor() -> str:
+    """Hermes가 명령 환경에 넘겨 주면 지금 말한 사람의 ID를 쓴다(--by보다 우선, 서로 다르면 거절)."""
+    return os.environ.get("HERMES_SESSION_ACTOR_ID") or os.environ.get("HERMES_SESSION_USER_ID") or ""
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="담당자 PC의 Hermes 태스크 흐름")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("candidates")
+    h = sub.add_parser("handle")
+    h.add_argument("text")
+    h.add_argument("--by", default="", help="말한 사람의 Discord 사용자 ID")
+    ap = sub.add_parser("approve")
+    ap.add_argument("ref")
+    ap.add_argument("--by", default="")
+    rc = sub.add_parser("request-changes")
+    rc.add_argument("ref")
+    rc.add_argument("--by", default="")
+    rc.add_argument("--note", default="")
+    st = sub.add_parser("start")
+    st.add_argument("refs", nargs="+")
+    sub.add_parser("auto-start").add_argument("ref")
+    rs = sub.add_parser("restart")
+    rs.add_argument("ref")
+    rs.add_argument("--by", default="")
+    r = sub.add_parser("ready")
+    r.add_argument("ref")
+    r.add_argument("--summary-file")
+    r.add_argument("--summary", default="")
+    r.add_argument("--report-file", help="추천 품질을 바꾸는 태스크의 ML 품질 변경 보고서")
+    n = sub.add_parser("need-human")
+    n.add_argument("ref")
+    n.add_argument("--reason", required=True)
+    sub.add_parser("sync")
+    sub.add_parser("auto-pick")
+    sub.add_parser("heartbeat")
+    rv = sub.add_parser("reserve")
+    rv.add_argument("target")
+    rv.add_argument("--hours", type=float, required=True)
+    rv.add_argument("--purpose", required=True)
+    rv.add_argument("--task", default="")
+    rl = sub.add_parser("release")
+    rl.add_argument("target")
+    sub.add_parser("status").add_argument("ref", nargs="?", default="")
+    return p
+
+
+def run(args: argparse.Namespace, flow: Flow) -> list[str]:
+    if args.cmd == "candidates":
+        return flow.candidates()
+    if args.cmd == "handle":
+        return flow.handle(args.text, args.by, session_actor())
+    if args.cmd == "approve":
+        return flow.approve(args.ref.upper(), args.by, session_actor())
+    if args.cmd == "request-changes":
+        return flow.request_changes(args.ref.upper(), args.note, args.by, session_actor())
+    if args.cmd == "start":
+        return flow.start(tuple(x.upper() for x in args.refs))
+    if args.cmd == "auto-start":
+        return flow.auto_start(args.ref.upper())
+    if args.cmd == "restart":
+        return flow.restart(args.ref.upper(), args.by, session_actor())
+    if args.cmd == "ready":
+        summary = Path(args.summary_file).read_text(encoding="utf-8") if args.summary_file else args.summary
+        report = Path(args.report_file).read_text(encoding="utf-8") if args.report_file else ""
+        return flow.ready(args.ref.upper(), summary, report)
+    if args.cmd == "need-human":
+        return flow.need_human(args.ref.upper(), args.reason)
+    if args.cmd == "sync":
+        return flow.sync()
+    if args.cmd == "auto-pick":
+        return flow.auto_pick()
+    if args.cmd == "heartbeat":
+        return flow.heartbeat()
+    if args.cmd == "reserve":
+        return flow.reserve(args.target, args.hours, args.purpose, args.task.upper())
+    if args.cmd == "release":
+        return flow.release(args.target)
+    return flow.task_status(args.ref.upper()) if args.ref else flow.status()
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    args = parser().parse_args(argv)
+    try:
+        lines = run(args, build_flow())
+    except Exception as e:  # noqa: BLE001 - 예약 작업의 실패 알림으로 그대로 보낸다
+        print(f"[오류] {e}")
+        return 1
+    if lines:
+        print("\n".join(lines))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

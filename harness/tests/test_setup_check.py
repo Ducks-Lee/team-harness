@@ -126,15 +126,16 @@ def test_run_checks_on_ready_pc_passes_and_secret_values_stay_out_of_output():
         rc={"remote get-url": (0, "https://github.com/encore-ai-campus/MLO01-FINAL-5TEAM.git\n"),
             "--check-installed": (0, ""), "hermes doctor": (0, ""), "claude auth status": (0, ""),
             "docker info": (0, "29"), "gh auth status": (0, "")},
-        files={"/repo/.claude/settings.json", "/repo/.codex/hooks.json", home_env},
+        files={"/repo/.claude/settings.json", "/repo/.codex/hooks.json", home_env, "/home/u/.hermes/team_flow/settings.json"},
         texts={home_env: f"DISCORD_BOT_TOKEN={secret}\nDISCORD_ALLOWED_USERS=1\nDISCORD_ALLOWED_CHANNELS=2\nDISCORD_HOME_CHANNEL=2\n"},
-        environ={"HOME": "/home/u", "HARNESS_HOME": str(HH), "PLANE_API_KEY": secret, "PLANE_BASE_URL": "https://plane.example"},
+        environ={"HOME": "/home/u", "HARNESS_HOME": str(HH), "PLANE_API_KEY": secret},
     )
     results = sc.run_checks(env)
     named = by_name(results)
     assert all(r.status != sc.FAIL for r in results), [r for r in results if r.status == sc.FAIL]
     assert named["Discord 설정"].status == sc.PASS
     assert named["Plane 접속 정보"].status == sc.PASS
+    assert named["Hermes 태스크 흐름 설치"].status == sc.PASS
     assert sc.exit_code(results) == 0
     assert secret not in sc.format_results(results)
     assert ["codex", "login", "status"] not in calls  # 설치되지 않은 에이전트는 묻지 않는다
@@ -150,3 +151,10 @@ def test_codex_login_uses_login_status_command():
 def test_format_mentions_install_doc_only_when_failed():
     assert "INSTALL.md" in sc.format_results([sc.Result("a", sc.FAIL, "x")])
     assert "INSTALL.md" not in sc.format_results([sc.Result("a", sc.PASS, "x")])
+
+
+def test_team_context_line_off_is_pass_problem_is_fail():
+    from harness.setup_check import FAIL, PASS, check_team_context
+    assert check_team_context("꺼짐", "꺼져 있다").status == PASS
+    assert check_team_context("켜짐", "켜짐, 보관 폴더 있음").status == PASS
+    assert check_team_context("문제", "보관 폴더가 없다").status == FAIL

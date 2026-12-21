@@ -1,0 +1,172 @@
+"""대화 기록 수집(harness/team_context) 시험. Node판(PM 저장소 tools/team-context)과 결과가 같은지도 본다."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from harness.team_context import app, files
+from harness.team_context import domain as d
+from harness.team_context.jsjson import js_number, parse, stringify
+from harness.team_context.redact import redact_jsonl, redact_string
+
+FIXTURES = Path(__file__).parent / "fixtures" / "team_context"
+NODE_TOOL = Path(os.environ.get("TEAM_CONTEXT_NODE_DIR", "C:/encore_project/final_project/tools/team-context"))
+REPO = "C:/team/repo"
+HOUR_MS = 3600_000
+
+
+def test_redaction_matches_node_output_byte_for_byte():
+    """고정 입력을 Node판 redactJsonl로 가린 결과(expected.jsonl)와 바이트까지 같아야 한다."""
+    got = redact_jsonl(files.read_text(FIXTURES / "input.jsonl"))
+    expected = files.read_text(FIXTURES / "expected.jsonl")
+    assert got == expected
+    assert files.sha256(got) == files.sha256(expected)
+
+
+def test_redact_string_rules():
+    s = redact_string("API_KEY=abcd1234efgh5678 kim@example.com 192.168.0.7 127.0.0.1 password=${DB_PASSWORD}")
+    assert "abcd1234" not in s and "<이메일>" in s and "<내부IP>" in s and "127.0.0.1" in s and "${DB_PASSWORD}" in s
+    assert redact_string('"inputTokens": 123456789') == '"inputTokens": 123456789'
+    assert redact_string("TOKEN=ab12cd34ef56") == "TOKEN=***"
+
+
+def test_js_numbers_and_key_order():
+    assert [js_number(x) for x in (1.0, 1e21, 1e-7, 0.1, -0.0, 1e20, 123e-20, 5e-324)] == [
+        "1", "1e+21", "1e-7", "0.1", "0", "100000000000000000000", "1.23e-18", "5e-324"]
+    assert stringify(parse('{"b":1,"2":2,"a":[1.50,{}],"1":null}')) == '{"1":null,"2":2,"b":1,"a":[1.5,{}]}'
+    assert stringify({"s": {"a": 1}, "e": []}, indent=1) == '{\n "s": {\n  "a": 1\n },\n "e": []\n}'
+
+
+def _session(path: Path, lines, age_ms: float, now_ms: float):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines), encoding="utf-8")
+    t = (now_ms - age_ms) / 1000
+    os.utime(path, (t, t))
+
+
+def _user(text, cwd="C:\\team\\repo"):
+    return {"type": "user", "cwd": cwd, "message": {"content": text}}
+
+
+def _make_sessions(root: Path, now_ms: float) -> dict:
+    claude, codex = root / "claude", root / "codex"
+    mine = claude / d.claude_folder_name(REPO)
+    _session(mine / "s1.jsonl", [_user("접속 192.168.0.7 확인 token=abcdefgh1234")], 3 * HOUR_MS, now_ms)
+    _session(mine / "s2.jsonl", [_user("아직 진행 중")], 10 * 60_000, now_ms)
+    _session(claude / d.claude_folder_name("C:/other") / "o.jsonl", [_user("다른 프로젝트", "C:\\other")], 3 * HOUR_MS, now_ms)
+    _session(Path(str(mine) + "-x") / "x.jsonl", [_user("비슷한 이름", "C:\\team\\repo-x")], 3 * HOUR_MS, now_ms)
+    day = codex / "2026" / "12" / "15"
+    _session(day / "rollout-a.jsonl", [{"type": "session_meta", "payload": {"id": "cx1", "cwd": "C:\\team\\repo\\ml"}}],
+             3 * HOUR_MS, now_ms)
+    _session(day / "rollout-b.jsonl", [{"type": "session_meta", "payload": {"id": "cx2", "cwd": "C:\\elsewhere"}}],
+             3 * HOUR_MS, now_ms)
+    _session(day / "rollout-c.jsonl", [{"type": "session_meta", "payload": {"cwd": "\\\\?\\C:\\team\\repo"}}],
+             3 * HOUR_MS, now_ms)
+    return {"member": "kim", "repoPaths": [REPO], "claudeProjectsDir": str(claude), "codexSessionsDir": str(codex),
+            "archiveDir": str(root / "archive"), "minIdleMinutes": 120}
+
+
+def test_collect_picks_project_sessions_redacts_skips_and_updates(tmp_path):
+    now = int(time.time() * 1000)
+    cfg = _make_sessions(tmp_path, now)
+    assert app.collect(cfg, files, now, "pc1") == {"new": 3, "updated": 0, "skipped": 0, "notIdle": 1}
+    saved = (tmp_path / "archive" / "kim" / "claude" / "s1.jsonl").read_text(encoding="utf-8")
+    assert "192.168" not in saved and "<내부IP>" in saved and "abcdefgh1234" not in saved
+    assert (tmp_path / "archive" / "kim" / "codex" / "rollout-c.jsonl").is_file()  # 세션 번호가 없으면 파일 이름
+    assert app.collect(cfg, files, now, "pc1") == {"new": 0, "updated": 0, "skipped": 3, "notIdle": 1}
+    mine = Path(cfg["claudeProjectsDir"]) / d.claude_folder_name(REPO)
+    _session(mine / "s1.jsonl", [_user("접속 192.168.0.7 확인 token=abcdefgh1234"), _user("이어서")], 3 * HOUR_MS, now)
+    assert app.collect(cfg, files, now, "pc1") == {"new": 0, "updated": 1, "skipped": 2, "notIdle": 1}
+    m = json.loads((tmp_path / "archive" / "kim" / "manifest-pc1.json").read_text(encoding="utf-8"))
+    assert m["sessions"]["kim/claude/s1.jsonl"]["status"] == "updated"
+
+
+def test_consent_enable_disable_and_collect_only_when_enabled(tmp_path):
+    class FakeScheduler:
+        def __init__(self):
+            self.calls = []
+
+        def register(self, at, command):
+            self.calls.append(("register", at, tuple(command)))
+            return True, ""
+
+        def remove(self):
+            self.calls.append(("remove",))
+            return True, ""
+
+    base, archive, sched = tmp_path / "home", tmp_path / "share", FakeScheduler()
+    assert app.run_collect(base, None)[1][0].startswith("대화 기록 수집이 꺼져")  # 기본은 꺼짐
+    assert app.status(base)[0] == "꺼짐"
+    rc, lines = app.enable(base, "kim", [REPO], str(archive), "18:00", lambda t: True, sched, ["py", "cli.py", "collect"])
+    assert rc == 1 and "보관 폴더가 없다" in lines[0] and not sched.calls
+    archive.mkdir()
+    shown = []
+    rc, lines = app.enable(base, "kim", [REPO], str(archive), "18:00", lambda t: shown.append(t) or False, sched, ["x"])
+    assert rc == 1 and "동의하지 않아" in lines[0] and not sched.calls
+    assert "모으는 것" in shown[0] and "가리는 것" in shown[0] and "repo" in shown[0] and "disable" in shown[0]
+    rc, _ = app.enable(base, "kim", [REPO], str(archive), "18:00", lambda t: True, sched, ["py", "cli.py", "collect"])
+    assert rc == 0 and sched.calls == [("register", "18:00", ("py", "cli.py", "collect"))]
+    assert app.load_config(base)["enabled"] is True
+    assert app.status(base) == ("켜짐", "켜짐, 보관 폴더 있음, 마지막 모은 시각 아직 없음")
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"running": {"T-2": {"phase": "human", "path": "C:/secret/path", "started_at": "s"},
+                                             "T-1": {"phase": "starting"}}}), encoding="utf-8")
+    rc, lines = app.run_collect(base, state)
+    assert rc == 0 and "새 대화 0개" in lines[0]
+    snaps = list((archive / "kim").glob("hermes-flow-*.json"))
+    snap = json.loads(snaps[0].read_text(encoding="utf-8"))
+    assert [t["phase"] for t in snap["tasks"]] == ["starting", "human"] and "secret" not in snaps[0].read_text(encoding="utf-8")
+    assert "마지막 모은 시각 20" in app.status(base)[1]
+    assert app.disable(base, sched)[0] == 0 and ("remove",) in sched.calls
+    assert app.load_config(base)["enabled"] is False and app.status(base)[0] == "꺼짐"
+
+
+def test_lock_blocks_second_run(tmp_path):
+    release = files.acquire_lock(tmp_path / "collect.lock")
+    assert release is not None and files.acquire_lock(tmp_path / "collect.lock") is None
+    release()
+    assert files.acquire_lock(tmp_path / "collect.lock") is not None
+
+
+NODE_SCRIPT = """
+import { collect } from "file:///{tool}/src/app/collect.js";
+import { withDefaults } from "file:///{tool}/src/app/config.js";
+import * as files from "file:///{tool}/src/infra/files.js";
+const cfg = withDefaults(JSON.parse(process.argv[2]));
+console.log(JSON.stringify(await collect(cfg, files, Number(process.argv[3]), "pc1")));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node") or not (NODE_TOOL / "src" / "app" / "collect.js").is_file(),
+                    reason="Node나 PM 저장소의 Node판 도구가 없다")
+def test_collect_matches_node_collect(tmp_path):
+    """같은 대화 폴더를 Node판과 이 판으로 각각 모아 보관 파일과 목록이 같은지 본다."""
+    now = int(time.time() * 1000)
+    cfg = _make_sessions(tmp_path, now)
+    shutil.copy(FIXTURES / "input.jsonl", Path(cfg["claudeProjectsDir"]) / d.claude_folder_name(REPO) / "tricky.jsonl")
+    tricky = Path(cfg["claudeProjectsDir"]) / d.claude_folder_name(REPO) / "tricky.jsonl"
+    text = tricky.read_text(encoding="utf-8")
+    tricky.write_text(json.dumps(_user("시작")) + "\n" + text, encoding="utf-8", newline="")
+    t = (now - 3 * HOUR_MS) / 1000
+    os.utime(tricky, (t, t))
+    script = tmp_path / "run.mjs"
+    script.write_text(NODE_SCRIPT.replace("{tool}", NODE_TOOL.as_posix()), encoding="utf-8")
+    node_cfg = {**cfg, "archiveDir": str(tmp_path / "node"), "stateDir": str(tmp_path / "st")}
+    out = subprocess.run(["node", str(script), json.dumps(node_cfg), str(now)], capture_output=True, text=True,
+                         encoding="utf-8", check=True)
+    py_cfg = {**cfg, "archiveDir": str(tmp_path / "py")}
+    assert json.loads(out.stdout) == app.collect(py_cfg, files, now, "pc1")
+    node_files = sorted(p.relative_to(tmp_path / "node").as_posix() for p in (tmp_path / "node").rglob("*.jsonl"))
+    py_files = sorted(p.relative_to(tmp_path / "py").as_posix() for p in (tmp_path / "py").rglob("*.jsonl"))
+    assert node_files == py_files and len(node_files) == 4
+    for rel in node_files:
+        assert (tmp_path / "node" / rel).read_bytes() == (tmp_path / "py" / rel).read_bytes(), rel
+    node_m = json.loads((tmp_path / "node" / "kim" / "manifest-pc1.json").read_text(encoding="utf-8"))
+    py_m = json.loads((tmp_path / "py" / "kim" / "manifest-pc1.json").read_text(encoding="utf-8"))
+    assert node_m == py_m

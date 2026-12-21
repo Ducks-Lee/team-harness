@@ -1,0 +1,18 @@
+{"type": "user", "cwd": "C:\\team\\repo", "message": {"content": "접속 192.168.0.7 확인, 메일 kim@example.com, 10.0.0.1, 100.64.1.2, 127.0.0.1"}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "API_KEY=abcd1234efgh5678 그리고 password: \"my pass phrase\" 와 token=${TOKEN} 과 inputTokens=123456789"}]}}
+{"access_token": "abcdefgh12345", "token": "short", "userId": "u-1", "accountUuid": "x", "nested": {"email": "a@b.co", "api_key": "1234567"}}
+not json 192.168.1.1 password=supersecret99
+{"text": "Bearer abcdefghijklmnop1234 https://user:pw@host.example/path ghp_abcdefghijklmnopqrstuvwxyz0123456789 sk-ant-abcdefghijklmnopqrstuv"}
+   
+{"text": "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY----- 뒤 글"}
+{"num": 1.0, "big": 12345678901234567890, "exp": 1e+21, "small": 1e-07, "f": 0.1, "neg": -0.0, "int": 42, "e2": 1.5e+300, "m": 123456789012345680000}
+{"b": 1, "2": "two", "a": 3, "10": "ten", "01": "lead"}
+{"emoji": "😀 password: '😀😀😀' 키 secret=😀😀😀😀😀😀😀😀", "ctrl": "\u0001\u001f", "ls": "  ", "nbsp": "password: abcdefgh12"}
+{"dup": 2}
+{"plane": "plane_api_abcdefghijklmnopqrstuvwxyz", "jwt": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop", "aws": "AKIAABCDEFGHIJKLMNOP"}
+{"nan": NaN}
+{"lone":"\ud800 x", "pair":"\ud83d\ude00"}
+[1,"a@b.com",{"x":"10.1.2.3"}]
+"plain string 172.16.0.1"
+{"broken": 
+{"user_id":12345,"account_id":1.5,"count":7,"email":true}

@@ -38,5 +38,189 @@
       "infra",
       "common"
     ]
+  },
+  "codeowners": {
+    "설명": "팀 저장소 .github/CODEOWNERS를 만들 때 쓴다(python harness/codeowners.py). 역할 폴더는 그 역할 팀원이, 공용 폴더(common)와 rule_paths는 pm이 검토한다. extra에는 따로 검토자를 정할 파일이나 폴더를 넣는다. owners에는 GitHub 로그인, \"role:<역할>\"(그 역할 팀원 모두), \"pm\"을 쓸 수 있다. 아래 줄이 위 줄보다 우선하므로 extra는 폴더 규칙 뒤, rule_paths 앞에 나온다.",
+    "pm": "Ducks-Lee",
+    "rule_paths": [
+      "/harness/",
+      "/.github/",
+      "/.agents/",
+      "/.agent/",
+      "/.claude/",
+      "/.codex/",
+      "/CLAUDE.md",
+      "**/AGENTS.md",
+      "**/CLAUDE.md",
+      "**/ruff.toml",
+      "**/.ruff.toml"
+    ],
+    "extra": [
+      {
+        "path": "/ml/conversion_model/models/logistic/model.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/conversion_model/models/logistic/features.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/conversion_model/models/logistic/bundle_registry.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/conversion_model/models/logistic/calibration.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/conversion_model/storage.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/hybrid_replay.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/artifact_readiness.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/price_policy.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/serving_selection.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/inference.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/exploration.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/lineage.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/candidates/",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/data_prep/team_sessions.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/price_inputs/team_training.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/ml/rec_model/price_inputs/team_handoff.py",
+        "owners": [
+          "role:ml",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/data-pipeline/audit_2pct.py",
+        "owners": [
+          "role:data",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/data-pipeline/reco/",
+        "owners": [
+          "role:data",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/data-pipeline/data06/online_features/",
+        "owners": [
+          "role:data",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/data-pipeline/data06/redis_connection.py",
+        "owners": [
+          "role:data",
+          "role:backend"
+        ]
+      },
+      {
+        "path": "/libs/features/purchase_sequence.py",
+        "owners": [
+          "pm",
+          "role:backend",
+          "role:ml"
+        ]
+      },
+      {
+        "path": "/libs/features/recommendation_interest.py",
+        "owners": [
+          "pm",
+          "role:backend",
+          "role:ml"
+        ]
+      },
+      {
+        "path": "/libs/features/product_category.py",
+        "owners": [
+          "pm",
+          "role:backend",
+          "role:ml"
+        ]
+      }
+    ],
+    "extra_note": "아래 extra는 추천 API 이미지(web/recommendation_api/Dockerfile)가 복사해 서빙에 쓰는 파일이다."
   }
 }

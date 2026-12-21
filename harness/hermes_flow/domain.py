@@ -1,0 +1,438 @@
+"""판단: 외부 호출 없이 값만 받아 결정한다. 시험은 이 파일을 중심으로 한다."""
+from __future__ import annotations
+
+import html
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+PRIORITY_ORDER = {"urgent": 0, "high": 1, "medium": 2, "low": 3, "none": 4}
+SECTIONS = ("목표", "완료 기준", "확인 방법", "고칠 폴더", "손댈 범위", "변경 종류", "검토자", "선행 태스크")
+SCOPE_SECTIONS = ("고칠 폴더", "손댈 범위")  # 손댈 범위는 예전 틀의 이름
+TARGETS = ("cluster", "storage_vm", "training_ec2")
+TARGET_NAMES = {"cluster": "클러스터", "storage_vm": "저장소 가상 머신", "training_ec2": "학습용 EC2"}
+MAX_PARALLEL = 3
+MAX_CANDIDATES = 5
+MAX_RESERVATION_HOURS = 8
+HEARTBEAT_STALE_MINUTES = 15
+SHARED_PREFIXES = ("[예약]", "[생존 신호]")  # Plane 공용 기록 항목 이름의 머리
+
+
+# ---- 값 ----
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    ref: str  # 예: MLO01T5R-289
+    name: str
+    priority: str = "none"
+    target_date: str | None = None
+    sequence_id: int = 0
+    state_id: str = ""
+    assignees: tuple[str, ...] = ()
+    labels: tuple[str, ...] = ()
+    description_html: str = ""
+
+
+@dataclass(frozen=True)
+class Running:
+    ref: str
+    scope: tuple[str, ...]
+    phase: str = "coding"
+
+
+# 동시 처리 상한에 세는 단계. PR 병합 대기와 사람 필요는 PC 칸은 비우되, 폴더는 병합·정리 전까지 계속 차지한다.
+ACTIVE_PHASES = ("starting", "coding", "review")
+
+
+@dataclass(frozen=True)
+class Command:
+    kind: str  # start, auto_on, auto_off, approve, changes, unknown
+    refs: tuple[str, ...] = ()
+    hours: int | None = None
+    window: tuple[int, int] | None = None
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Reservation:
+    id: str
+    who: str
+    task: str
+    target: str
+    purpose: str
+    until: datetime
+
+
+@dataclass
+class Sections:
+    items: dict[str, list[str]] = field(default_factory=dict)
+
+    def get(self, name: str) -> list[str]:
+        return self.items.get(name, [])
+
+
+# ---- 태스크 설명 읽기 ----
+
+_BLOCK_END = re.compile(r"</(p|li|h[1-6]|div|pre|tr)>|<br\s*/?>", re.IGNORECASE)
+_TAG = re.compile(r"<[^>]+>")
+_ITEM_MARK = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s*")
+
+
+def html_to_lines(text: str) -> list[str]:
+    plain = _TAG.sub("", _BLOCK_END.sub("\n", text or ""))
+    return [html.unescape(line).strip() for line in plain.splitlines() if html.unescape(line).strip()]
+
+
+def parse_sections(description_html: str) -> Sections:
+    """태스크 틀의 절(## 목표, 완료 기준 …)마다 항목 줄을 모은다. 굵은 글씨 제목도 절 제목으로 본다."""
+    found: dict[str, list[str]] = {}
+    current = None
+    for line in html_to_lines(description_html):
+        title = line.lstrip("#").strip().rstrip(":").strip()
+        if title in SECTIONS:
+            current = title
+            found.setdefault(current, [])
+            continue
+        if current:
+            item = _ITEM_MARK.sub("", line).strip()
+            if item and not item.startswith("<!--"):
+                found[current].append(item)
+    return Sections(found)
+
+
+def scope_of(sections: Sections) -> tuple[str, ...]:
+    """태스크에 적힌 고칠 폴더. 칸이 없거나 비면 빈 값이다."""
+    paths = []
+    for line in [x for name in SCOPE_SECTIONS for x in sections.get(name)]:
+        path = line.strip("` ").split()[0] if line.strip("` ") else ""
+        if path:
+            paths.append(path.replace("\\", "/").strip("/"))
+    return tuple(dict.fromkeys(p for p in paths if p and p not in ("없음", "-")))
+
+
+def effective_scope(sections: Sections, role_folders: tuple[str, ...]) -> tuple[str, ...]:
+    """고칠 범위: 태스크에 적힌 고칠 폴더, 없으면 담당자 역할의 폴더."""
+    return scope_of(sections) or tuple(role_folders)
+
+
+def quality_change(sections: Sections) -> bool:
+    return any("품질 변경" in line for line in sections.get("변경 종류"))
+
+
+_REF_IN_TEXT = re.compile(r"\b[A-Za-z][A-Za-z0-9]*-\d+\b")
+
+
+def listed_prereqs(sections: Sections) -> tuple[str, ...]:
+    """설명란 '선행 태스크' 칸에 적힌 태스크 번호."""
+    found = [m.group(0).upper() for line in sections.get("선행 태스크") for m in _REF_IN_TEXT.finditer(line)]
+    return tuple(dict.fromkeys(found))
+
+
+def template_problems(sections: Sections) -> list[str]:
+    """시작 전에 멈춰야 하는 틀 문제. 비면 시작할 수 있다."""
+    problems = []
+    criteria = sections.get("완료 기준")
+    checks = sections.get("확인 방법")
+    if not criteria:
+        problems.append("완료 기준이 비었다")
+    elif checks:
+        if len(checks) != len(criteria):
+            problems.append(f"완료 기준 {len(criteria)}개와 확인 방법 {len(checks)}개의 수가 다르다")
+    elif not all("확인:" in c or "확인 :" in c for c in criteria):
+        problems.append("확인 방법이 비었다")
+    return problems
+
+
+# ---- 후보 ----
+
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def current_cycle(cycles: list[dict], now: datetime) -> dict | None:
+    """지금이 기간 안에 드는 스프린트. 서버의 '현재' 필터를 믿지 않고 날짜로 고른다."""
+    for cycle in cycles:
+        start, end = cycle.get("start_date"), cycle.get("end_date")
+        if start and end and parse_time(start) <= now <= parse_time(end):
+            return cycle
+    return None
+
+
+def sort_key(task: Task) -> tuple:
+    return (PRIORITY_ORDER.get(task.priority or "none", 4), task.target_date or "9999-12-31", task.sequence_id)
+
+
+def prereq_reasons(task: Task, open_blockers: list[str], linked_refs: set[str]) -> list[str]:
+    """선행 태스크 때문에 시작하면 안 되는 이유. open_blockers: Plane 관계로 이어진 끝나지 않은 선행.
+    linked_refs: Plane 관계로 이어진 선행 전부(끝난 것 포함)."""
+    reasons = []
+    if open_blockers:
+        reasons.append("선행 태스크가 끝나지 않았다: " + ", ".join(open_blockers))
+    unlinked = [r for r in listed_prereqs(parse_sections(task.description_html)) if r not in linked_refs]
+    if unlinked:
+        reasons.append("선행 태스크가 설명에만 적혀 있다. Plane에서 선행 관계로 연결해야 한다: " + ", ".join(unlinked))
+    return reasons
+
+
+def pick_candidates(tasks: list[Task], me: str, agent_label: str, startable_states: set[str],
+                    prereq_problems: dict[str, list[str]]):
+    """(시작할 수 있는 후보 전부를 순위대로, [(보류 태스크, 이유 목록)]). 알림은 앞 5개만 쓴다.
+    대상: 나에게 배정, '에이전트 처리' 라벨, 아직 시작하지 않은 상태."""
+    mine = [t for t in tasks if me in t.assignees and agent_label in t.labels and t.state_id in startable_states]
+    ready, held = [], []
+    for task in sorted(mine, key=sort_key):
+        reasons = template_problems(parse_sections(task.description_html)) + prereq_problems.get(task.id, [])
+        (held.append((task, reasons)) if reasons else ready.append(task))
+    return ready, held
+
+
+def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_folders: tuple[str, ...] = (),
+                    limit: int = MAX_CANDIDATES) -> list[str]:
+    if not ready and not held:
+        return []
+    lines = ["**할 일 후보** (\"1 시작\", \"1, 2 시작\"처럼 답하면 시작한다)"]
+    for i, task in enumerate(ready[:limit], 1):
+        sections = parse_sections(task.description_html)
+        due = task.target_date[5:10] if task.target_date else "없음"
+        written = scope_of(sections)
+        scope = ", ".join(written) if written else ", ".join(role_folders) + "(역할 폴더)"
+        lines.append(f"{i}. [{task.ref}] {task.name} · 마감 {due} · 완료 기준 {len(sections.get('완료 기준'))}개 "
+                     f"· 선행 끝남 · 손댈 폴더 {scope}")
+    if not ready:
+        lines.append("지금 시작할 수 있는 후보가 없다.")
+    for task, reasons in held:
+        lines.append(f"보류 [{task.ref}] {task.name}: {'; '.join(reasons)}")
+    return lines
+
+
+# ---- 담당자 채널 명령 ----
+
+_REF = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
+_AUTO_HOURS = re.compile(r"^자동\s*켜기(?:\s+(\d{1,2})\s*시간)?$")
+_AUTO_WINDOW = re.compile(r"^자동\s*켜기\s+(\d{1,2})\s*시\s*[–\-~]\s*(\d{1,2})\s*시$")
+_START = re.compile(r"^(.+?)\s*시작$")
+_APPROVE = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*승인$")
+_CHANGES = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*수정\s*요청\s*[:：]?\s*(.*)$")
+
+
+def parse_command(text: str) -> Command:
+    s = " ".join((text or "").strip().split())
+    if re.fullmatch(r"자동\s*끄기", s):
+        return Command("auto_off")
+    m = _AUTO_WINDOW.match(s)
+    if m:
+        start, end = int(m.group(1)), int(m.group(2))
+        if 0 <= start <= 24 and 0 <= end <= 24 and start != end:
+            return Command("auto_on", window=(start % 24, end % 24))
+        return Command("unknown")
+    m = _AUTO_HOURS.match(s)
+    if m:
+        hours = int(m.group(1)) if m.group(1) else None
+        return Command("unknown") if hours == 0 else Command("auto_on", hours=hours)
+    m = _APPROVE.match(s)
+    if m:
+        return Command("approve", refs=(m.group(1).upper(),))
+    m = _CHANGES.match(s)
+    if m:
+        return Command("changes", refs=(m.group(1).upper(),), note=m.group(2).strip())
+    m = _START.match(s)
+    if m:
+        refs = tuple(p for p in re.split(r"[,\s]+", m.group(1)) if p)
+        if refs and all(p.isdigit() or _REF.match(p) for p in refs):
+            return Command("start", refs=tuple(p.upper() for p in refs))
+    return Command("unknown")
+
+
+def resolve_refs(refs: tuple[str, ...], last_candidates: list[str]) -> tuple[list[str], list[str]]:
+    """번호는 마지막 후보 목록의 태스크 번호로 바꾼다. (태스크 번호들, 문제)."""
+    out, problems = [], []
+    for ref in refs:
+        if ref.isdigit():
+            i = int(ref)
+            if 1 <= i <= len(last_candidates):
+                out.append(last_candidates[i - 1])
+            else:
+                problems.append(f"후보 {ref}번이 없다. 후보 목록을 다시 받는다")
+        else:
+            out.append(ref)
+    return list(dict.fromkeys(out)), problems
+
+
+# ---- 자동 시작 ----
+
+def auto_state(cmd: Command, now: datetime) -> dict:
+    if cmd.kind == "auto_off":
+        return {"mode": "off"}
+    if cmd.window:
+        return {"mode": "window", "window": list(cmd.window)}
+    if cmd.hours is not None:
+        return {"mode": "until", "until": (now + timedelta(hours=cmd.hours)).isoformat()}
+    return {"mode": "always"}
+
+
+def auto_active(state: dict | None, now: datetime) -> bool:
+    mode = (state or {}).get("mode", "off")
+    if mode == "always":
+        return True
+    if mode == "until":
+        return now < parse_time(state["until"])
+    if mode == "window":
+        start, end = state["window"]
+        h = now.hour
+        return start <= h < end if start < end else (h >= start or h < end)
+    return False
+
+
+def describe_auto(state: dict | None) -> str:
+    mode = (state or {}).get("mode", "off")
+    if mode == "always":
+        return "자동 시작: 켜짐(끌 때까지)"
+    if mode == "until":
+        return f"자동 시작: 켜짐({state['until'][:16].replace('T', ' ')}까지)"
+    if mode == "window":
+        return f"자동 시작: 매일 {state['window'][0]}시–{state['window'][1]}시"
+    return "자동 시작: 꺼짐"
+
+
+# ---- 동시 처리 ----
+
+def scopes_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    for x in a:
+        for y in b:
+            x2, y2 = x.strip("/") + "/", y.strip("/") + "/"
+            if x2.startswith(y2) or y2.startswith(x2):
+                return True
+    return False
+
+
+def start_blocker(running: list[Running], scope: tuple[str, ...], limit: int = MAX_PARALLEL) -> str | None:
+    active = [r for r in running if r.phase in ACTIVE_PHASES]
+    if len(active) >= limit:
+        return f"이 PC에서 이미 {len(active)}개를 처리 중이다(상한 {limit}개)"
+    for r in running:
+        if scopes_overlap(r.scope, scope):
+            return f"진행 중인 {r.ref}와 손댈 범위가 겹친다"
+    return None
+
+
+def pick_auto(ready: list[Task], running: list[Running], role_folders: tuple[str, ...] = (),
+              limit: int = MAX_PARALLEL) -> Task | None:
+    """자동 시작이 고를 태스크: 순위 전체에서 위부터, 상한과 범위 겹침을 피한 첫 번째."""
+    for task in ready:
+        scope = effective_scope(parse_sections(task.description_html), role_folders)
+        if start_blocker(running, scope, limit) is None:
+            return task
+    return None
+
+
+# ---- 승인 확인 ----
+
+def approver_problem(actor_id: str, owner_id: str, session_actor_id: str = "") -> str | None:
+    """승인·수정 요청은 이 PC 담당자 본인만 한다. session_actor_id: Hermes가 넘긴 지금 말한 사람(있으면 우선)."""
+    who = session_actor_id or actor_id
+    if not who:
+        return "누가 승인했는지 알 수 없다"
+    if session_actor_id and actor_id and session_actor_id != actor_id:
+        return "승인한 사람 정보가 서로 다르다"
+    if who != owner_id:
+        return "태스크 담당자만 승인하거나 수정을 요청할 수 있다"
+    return None
+
+
+def approval_problems(phase: str, check_passed: bool, worktree_clean: bool,
+                      head_sha: str = "", reviewed_sha: str = "") -> list[str]:
+    if phase != "review":
+        return ["검수를 기다리는 태스크가 아니다. 먼저 검수 요청(ready)을 한다"]
+    problems = []
+    if not reviewed_sha or head_sha != reviewed_sha:
+        problems.append(f"검수를 요청한 커밋({reviewed_sha[:7] or '없음'})과 지금 커밋({head_sha[:7]})이 다르다. "
+                        "검수를 다시 요청해야 한다")
+    if not worktree_clean:
+        problems.append("작업 폴더에 커밋하지 않은 변경이 있다")
+    if not check_passed:
+        problems.append("미리 검사를 통과하지 못했다")
+    return problems
+
+
+QUALITY_REPORT_TITLE = "# ML 품질 변경 보고서"
+
+
+def has_quality_report(text: str) -> bool:
+    """PR 확인 워크플로와 같은 기준: 줄 하나가 정확히 보고서 제목이다."""
+    return any(line.strip() == QUALITY_REPORT_TITLE for line in (text or "").splitlines())
+
+
+def pr_body(task: Task, approver: str, approved_at: datetime, check_line: str, summary: str, commit: str = "",
+            report: str = "") -> str:
+    sections = parse_sections(task.description_html)
+    criteria = sections.get("완료 기준")
+    lines = [f"Plane 태스크: {task.ref} {task.name}", "",
+             "## 담당자 승인", f"- 승인한 담당자: {approver}", f"- 승인 시각: {approved_at.strftime('%Y-%m-%d %H:%M')}",
+             f"- 승인한 커밋: {commit[:12] or '알 수 없음'}", "",
+             "## 검사 결과", f"- {check_line or '미리 검사 통과'}", "",
+             "## 완료 기준"]
+    lines += [f"{i}. {c}" for i, c in enumerate(criteria, 1)] or ["- (태스크에 완료 기준이 없다)"]
+    lines += ["", "## 완료 기준별 확인 결과와 수정 요약", summary.strip() or "(에이전트 요약 없음)"]
+    if report.strip():
+        lines += ["", report.strip()]
+    return "\n".join(lines) + "\n"
+
+
+def branch_name(ref: str, attempt: int = 1) -> str:
+    """태스크 브랜치. 테스트부터 다시 시작하면 번호가 붙는다: agent/mlo01t5r-12, agent/mlo01t5r-12-2."""
+    return f"agent/{ref.lower()}" + (f"-{attempt}" if attempt > 1 else "")
+
+
+# ---- 공용 기록(Plane 항목에 넣는 기계용 기록) ----
+
+_RECORD = re.compile(r"<pre>(.*?)</pre>", re.DOTALL | re.IGNORECASE)
+
+
+def record_html(data: dict) -> str:
+    body = html.escape(json.dumps(data, ensure_ascii=False, sort_keys=True))
+    return f"<p>Hermes가 쓰고 읽는 기록이다. 손으로 고치지 않는다.</p><pre>{body}</pre>"
+
+
+def parse_record(description_html: str) -> dict | None:
+    m = _RECORD.search(description_html or "")
+    if not m:
+        return None
+    try:
+        data = json.loads(html.unescape(m.group(1)))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def reservation_problems(target: str, until: datetime, now: datetime) -> list[str]:
+    problems = []
+    if target not in TARGETS:
+        problems.append(f"예약할 수 있는 곳은 {', '.join(TARGETS)}뿐이다")
+    if until <= now:
+        problems.append("끝나는 시각이 지금보다 뒤여야 한다")
+    elif until - now > timedelta(hours=MAX_RESERVATION_HOURS):
+        problems.append(f"한 번에 {MAX_RESERVATION_HOURS}시간까지만 예약한다")
+    return problems
+
+
+def active_reservations(reservations: list[Reservation], now: datetime) -> list[Reservation]:
+    return [r for r in reservations if r.until > now]
+
+
+def reservation_conflict(reservations: list[Reservation], target: str, now: datetime) -> Reservation | None:
+    for r in active_reservations(reservations, now):
+        if r.target == target:
+            return r
+    return None
+
+
+def reservation_winner(reservations: list[tuple[int, Reservation]], target: str, now: datetime) -> Reservation | None:
+    """같은 곳의 살아 있는 예약 중 Plane 등록 번호가 가장 작은(먼저 만든) 것. 동시에 잡으면 이것만 인정한다."""
+    alive = [(seq, r) for seq, r in reservations if r.target == target and r.until > now]
+    return min(alive, key=lambda x: x[0])[1] if alive else None
+
+
+def heartbeat_alive(beat_at: datetime | None, now: datetime) -> bool:
+    return beat_at is not None and now - beat_at <= timedelta(minutes=HEARTBEAT_STALE_MINUTES)

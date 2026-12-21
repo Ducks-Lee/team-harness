@@ -17,9 +17,9 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping, Optional
 
 PASS = "통과"
 FAIL = "실패"
@@ -30,7 +30,7 @@ INSTALL_DOC = "하네스 저장소의 INSTALL.md"
 
 # 값이 있어야 하는 설정. 이름은 설치 안내서와 같다.
 DISCORD_KEYS = ("DISCORD_BOT_TOKEN", "DISCORD_ALLOWED_USERS", "DISCORD_ALLOWED_CHANNELS", "DISCORD_HOME_CHANNEL")
-PLANE_KEYS = ("PLANE_API_KEY", "PLANE_BASE_URL")
+PLANE_KEYS = ("PLANE_API_KEY",)  # Plane 주소는 팀 설정 파일에 있다
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ class Result:
 
 
 # 명령 실행 결과: (종료 코드, 출력). 실행하지 못했으면 종료 코드가 None.
-RunResult = tuple[Optional[int], str]
+RunResult = tuple[int | None, str]
 
 
 @dataclass
@@ -50,7 +50,7 @@ class Env:
 
     root: Path  # 팀 저장소
     environ: Mapping[str, str]
-    which: Callable[[str], Optional[str]]
+    which: Callable[[str], str | None]
     run: Callable[[list[str]], RunResult]
     exists: Callable[[Path], bool]
     read_text: Callable[[Path], str]
@@ -67,11 +67,11 @@ def check_command(name: str, found: bool, fix: str) -> Result:
 
 def normalize_remote(url: str) -> str:
     """원격 주소를 'owner/repo' 소문자 꼴로 줄인다. 자격 증명은 버린다."""
-    m = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", url.strip(), re.I)
+    m = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", url.strip(), re.IGNORECASE)
     return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
 
 
-def check_remote(url: Optional[str]) -> Result:
+def check_remote(url: str | None) -> Result:
     name = "저장소 원격 주소"
     if not url:
         return Result(name, FAIL, "원격 origin이 없다. 안내서 2장대로 팀 저장소를 clone한다")
@@ -80,7 +80,7 @@ def check_remote(url: Optional[str]) -> Result:
     return Result(name, FAIL, "origin이 팀 저장소가 아니다. 안내서 2장대로 팀 저장소를 새로 clone한다")
 
 
-def check_pre_push(script: Path, rc: Optional[int]) -> Result:
+def check_pre_push(script: Path, rc: int | None) -> Result:
     name = "push 직전 검사 훅 설치"
     if rc == 0:
         return Result(name, PASS, "설치됨")
@@ -89,7 +89,7 @@ def check_pre_push(script: Path, rc: Optional[int]) -> Result:
     return Result(name, UNKNOWN, f"설치 여부를 읽지 못했다. 직접 실행: python {script.as_posix()} --check-installed")
 
 
-def check_harness_home(value: Optional[str], home: Path) -> Result:
+def check_harness_home(value: str | None, home: Path) -> Result:
     """HARNESS_HOME이 지금 실행 중인 하네스 저장소를 가리키는지 본다. 세션 시작 훅이 이 값으로 하네스를 찾는다."""
     name = "하네스 저장소 위치(HARNESS_HOME)"
     if not value:
@@ -103,7 +103,7 @@ def check_harness_home(value: Optional[str], home: Path) -> Result:
     return Result(name, FAIL, f"HARNESS_HOME이 다른 폴더를 가리킨다. {home.as_posix()}로 바꾼다")
 
 
-def check_docker(found: bool, rc: Optional[int]) -> Result:
+def check_docker(found: bool, rc: int | None) -> Result:
     name = "Docker(폴더 테스트용)"
     if not found:
         return Result(name, FAIL, "안내서 3장대로 Docker Desktop을 설치한다")
@@ -114,7 +114,7 @@ def check_docker(found: bool, rc: Optional[int]) -> Result:
     return Result(name, FAIL, "Docker Desktop을 켠다. push 직전 검사가 Docker로 폴더 테스트를 돌린다")
 
 
-def check_gh_login(found: bool, rc: Optional[int]) -> Result:
+def check_gh_login(found: bool, rc: int | None) -> Result:
     name = "GitHub CLI(gh) 로그인"
     if not found:
         return Result(name, FAIL, "안내서 3장대로 GitHub CLI를 설치한다. 통과 표시를 붙일 때 쓴다")
@@ -129,6 +129,22 @@ def check_file_present(name: str, present: bool, fix: str) -> Result:
     return Result(name, PASS, "있음") if present else Result(name, FAIL, fix)
 
 
+def team_context_status() -> tuple[str, str]:
+    try:
+        from harness.team_context import app as team_context
+        return team_context.status(team_context.home())
+    except (OSError, ValueError) as err:
+        return "문제", f"설정을 읽지 못했다: {err}"
+
+
+def check_team_context(state: str, text: str) -> Result:
+    """대화 기록 수집은 동의한 팀원만 켜므로 꺼짐도 통과로 본다."""
+    name = "대화 기록 수집"
+    if state == "문제":
+        return Result(name, FAIL, text + ". 안내서의 대화 기록 수집 장을 다시 따른다")
+    return Result(name, PASS, text)
+
+
 def check_keys(name: str, keys: tuple[str, ...], have: set[str], fix: str) -> Result:
     missing = [k for k in keys if k not in have]
     if not missing:
@@ -136,13 +152,13 @@ def check_keys(name: str, keys: tuple[str, ...], have: set[str], fix: str) -> Re
     return Result(name, FAIL, f"{', '.join(missing)} 없음. {fix}")
 
 
-def check_exit_code(name: str, rc: Optional[int], ok_msg: str, fix: str) -> Result:
+def check_exit_code(name: str, rc: int | None, ok_msg: str, fix: str) -> Result:
     if rc is None:
         return Result(name, UNKNOWN, "명령을 실행하지 못했다. 직접 실행해 확인한다: " + fix)
     return Result(name, PASS, ok_msg) if rc == 0 else Result(name, FAIL, fix)
 
 
-def check_agent_logins(states: Mapping[str, Optional[bool]]) -> Result:
+def check_agent_logins(states: Mapping[str, bool | None]) -> Result:
     """states: 설치된 코딩 에이전트 이름 -> 로그인 여부(True/False, 모르면 None)."""
     name = "코딩 에이전트 로그인"
     if not states:
@@ -169,7 +185,7 @@ def hermes_home_candidates(env: Env) -> list[Path]:
     return cands
 
 
-def find_hermes(env: Env) -> Optional[str]:
+def find_hermes(env: Env) -> str | None:
     """PATH에 없어도 설치 프로그램의 기본 위치(%LOCALAPPDATA%\\hermes\\bin)에서 찾는다.
     설치 직후 연 터미널은 새 PATH를 아직 모른다."""
     found = env.which("hermes")
@@ -209,7 +225,7 @@ def configured_keys(env: Env) -> set[str]:
     return have
 
 
-def agent_login_state(env: Env, name: str, args: list[str]) -> Optional[bool]:
+def agent_login_state(env: Env, name: str, args: list[str]) -> bool | None:
     rc, _ = env.run([name, *args])
     if rc is None:
         return None
@@ -220,7 +236,7 @@ def agent_login_state(env: Env, name: str, args: list[str]) -> Optional[bool]:
 
 def run_checks(env: Env) -> list[Result]:
     results: list[Result] = []
-    has = lambda n: env.which(n) is not None  # noqa: E731
+    has = lambda n: env.which(n) is not None
 
     results.append(check_command("git", has("git"), "https://git-scm.com/downloads/win 에서 Git for Windows를 설치한다"))
     results.append(check_command("python", has("python") or has("python3"), "https://www.python.org/downloads/ 에서 Python 3.12 이상을 설치한다"))
@@ -252,7 +268,11 @@ def run_checks(env: Env) -> list[Result]:
 
     have = configured_keys(env)
     results.append(check_keys("Discord 설정", DISCORD_KEYS, have, "안내서 5장대로 hermes gateway setup을 실행한다"))
-    results.append(check_keys("Plane 접속 정보", PLANE_KEYS, have, "안내서 6장대로 Plane API 키와 주소를 환경 변수에 넣는다"))
+    results.append(check_keys("Plane 접속 정보", PLANE_KEYS, have, "안내서 6장 1번대로 Plane API 키를 환경 변수에 넣는다"))
+    flow_installed = any(env.exists(h / "team_flow" / "settings.json") for h in hermes_home_candidates(env))
+    results.append(check_file_present("Hermes 태스크 흐름 설치", flow_installed,
+                                      "안내서 6장대로 harness\\hermes_flow\\install.py를 실행한다"))
+    results.append(check_team_context(*team_context_status()))
 
     if hermes:
         doctor_rc = env.run([hermes, "doctor"])[0]
@@ -266,7 +286,7 @@ def run_checks(env: Env) -> list[Result]:
         results.append(Result("Hermes ChatGPT(Codex) 로그인", UNKNOWN, "hermes가 없어 건너뜀"))
         results.append(Result("Discord 봇 연결", UNKNOWN, "hermes가 없어 건너뜀"))
 
-    states: dict[str, Optional[bool]] = {}
+    states: dict[str, bool | None] = {}
     if has_claude:
         states["claude"] = agent_login_state(env, "claude", ["auth", "status"])
     if has_codex:
@@ -308,7 +328,7 @@ def real_env(root: Path) -> Env:
                exists=lambda p: p.exists(), read_text=lambda p: p.read_text(encoding="utf-8", errors="replace"))
 
 
-def main(root: Optional[Path] = None) -> int:
+def main(root: Path | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     if root is None:

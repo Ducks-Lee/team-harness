@@ -1,0 +1,672 @@
+"""Hermes 태스크 흐름: 판단(domain), 흐름(flow, 가짜 Plane·git), 설치 계획(install)."""
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from harness.hermes_flow import domain as d
+from harness.hermes_flow import install
+from harness.hermes_flow.flow import Flow
+from harness.hermes_flow.settings import (
+    Member,
+    Settings,
+    Team,
+    parse_team,
+    team_problems,
+)
+
+KST = timezone(timedelta(hours=9))
+NOW = datetime(2026, 12, 22, 10, 0, tzinfo=KST)
+
+GOOD = ("<h2>목표</h2><p>무엇</p><h2>완료 기준</h2><ol><li>API가 200</li></ol>"
+        "<h2>확인 방법</h2><ol><li>curl 결과</li></ol><h2>손댈 범위</h2><p>web/recommendation_api/main.py</p>")
+
+
+def task(n, **kw):
+    base = {"id": f"id{n}", "ref": f"T-{n}", "name": f"태스크{n}", "priority": "medium", "target_date": "2026-12-24",
+                "sequence_id": n, "state_id": "todo", "assignees": ("me",), "labels": ("agent",), "description_html": GOOD}
+    base.update(kw)
+    return d.Task(**base)
+
+
+# ---- 틀 읽기 ----
+
+def test_sections_from_headings_and_bold_titles():
+    s = d.parse_sections(GOOD)
+    assert s.get("완료 기준") == ["API가 200"] and d.scope_of(s) == ("web/recommendation_api/main.py",)
+    bold = "<p><strong>완료 기준</strong></p><ul><li><p>A가 된다. 확인: 로그</p></li></ul><p><strong>손댈 범위</strong></p><p>ml/</p>"
+    assert d.template_problems(d.parse_sections(bold)) == []
+
+
+def test_template_problems():
+    assert "완료 기준이 비었다" in d.template_problems(d.parse_sections("<p>설명</p>"))
+    no_scope = GOOD.split("<h2>손댈 범위")[0]
+    assert d.template_problems(d.parse_sections(no_scope)) == []  # 고칠 폴더는 선택 칸
+    mismatch = GOOD.replace("<ol><li>curl 결과</li></ol>", "<ol><li>a</li><li>b</li></ol>")
+    assert "수가 다르다" in d.template_problems(d.parse_sections(mismatch))[0]
+    no_check = GOOD.replace("<h2>확인 방법</h2><ol><li>curl 결과</li></ol>", "")
+    assert d.template_problems(d.parse_sections(no_check)) == ["확인 방법이 비었다"]
+
+
+# ---- 후보 ----
+
+def test_current_cycle_by_date_not_server_filter():
+    cycles = [{"id": "a", "start_date": "2026-12-14T00:00:01+09:00", "end_date": "2026-12-18T23:59:00+09:00"},
+              {"id": "b", "start_date": "2026-12-21T00:00:01+09:00", "end_date": "2026-12-25T23:59:00+09:00"}]
+    assert d.current_cycle(cycles, NOW)["id"] == "b"
+    assert d.current_cycle(cycles[:1], NOW) is None
+
+
+def test_pick_candidates_filters_sorts_and_holds():
+    tasks = [task(1, priority="low"), task(2, priority="urgent"), task(3, target_date="2026-12-23"),
+             task(4, assignees=("other",)), task(5, labels=()), task(6, state_id="started"),
+             task(7, description_html="<p>틀 없음</p>"), task(8, priority="high")]
+    ready, held = d.pick_candidates(tasks, "me", "agent", {"todo"}, {"id8": ["선행 태스크가 끝나지 않았다: T-99"]})
+    assert [t.ref for t in ready] == ["T-2", "T-3", "T-1"]
+    assert {t.ref for t, _ in held} == {"T-7", "T-8"}
+
+
+def test_prereq_reasons_open_and_unlinked():
+    t = task(1, description_html=GOOD + "<h2>선행 태스크</h2><p>T-5, T-6</p>")
+    assert d.prereq_reasons(t, [], {"T-5", "T-6"}) == []
+    reasons = d.prereq_reasons(t, ["T-5"], {"T-5"})
+    assert "끝나지 않았다: T-5" in reasons[0] and "관계로 연결해야 한다: T-6" in reasons[1]
+    assert d.prereq_reasons(task(2, description_html=GOOD + "<h2>선행 태스크</h2><p>없음</p>"), [], set()) == []
+
+
+def test_candidate_lines_limit_scope_and_empty():
+    ready, _ = d.pick_candidates([task(i) for i in range(1, 8)], "me", "agent", {"todo"}, {})
+    assert len(ready) == 7  # 순위 전체. 알림에서만 5개로 자른다
+    lines = d.candidate_lines(ready, [], ("web", "libs"))
+    assert len(lines) == 6 and lines[1].startswith("1. [T-1]") and "마감 12-24" in lines[1]
+    assert "손댈 폴더 web/recommendation_api/main.py" in lines[1]
+    blank = task(9, description_html=GOOD.split("<h2>손댈 범위")[0])
+    assert "손댈 폴더 web, libs(역할 폴더)" in d.candidate_lines([blank], [], ("web", "libs"))[1]
+    assert d.candidate_lines([], []) == []
+
+
+def test_scope_field_new_name_and_blank():
+    s = d.parse_sections(GOOD.replace("손댈 범위", "고칠 폴더"))
+    assert d.scope_of(s) == ("web/recommendation_api/main.py",)
+    empty = d.parse_sections(GOOD.split("<h2>손댈 범위")[0] + "<h2>고칠 폴더</h2><p>없음</p>")
+    assert d.scope_of(empty) == () and d.effective_scope(empty, ("ml", "libs")) == ("ml", "libs")
+    assert d.quality_change(d.parse_sections("<h2>변경 종류</h2><p>품질 변경</p>"))
+    assert not d.quality_change(d.parse_sections(GOOD))
+
+
+# ---- 명령 ----
+
+@pytest.mark.parametrize("text,kind,refs,hours,window", [
+    ("1 시작", "start", ("1",), None, None),
+    ("1, 2 시작", "start", ("1", "2"), None, None),
+    ("mlo01t5r-12 시작", "start", ("MLO01T5R-12",), None, None),
+    ("자동 켜기", "auto_on", (), None, None),
+    ("자동 켜기 2시간", "auto_on", (), 2, None),
+    ("자동 켜기 0시간", "unknown", (), None, None),
+    ("자동 켜기 22시–8시", "auto_on", (), None, (22, 8)),
+    ("자동 끄기", "auto_off", (), None, None),
+    ("mlo01t5r-3 승인", "approve", ("MLO01T5R-3",), None, None),
+    ("T-3 수정 요청 이름을 바꾼다", "changes", ("T-3",), None, None),
+    ("오늘 날씨 시작", "unknown", (), None, None),
+])
+def test_parse_command(text, kind, refs, hours, window):
+    c = d.parse_command(text)
+    assert (c.kind, c.refs, c.hours, c.window) == (kind, refs, hours, window)
+
+
+def test_resolve_refs():
+    assert d.resolve_refs(("2", "X-1", "2"), ["A-1", "A-2"]) == (["A-2", "X-1"], [])
+    assert d.resolve_refs(("3",), ["A-1"])[1]
+
+
+def test_auto_states():
+    on2 = d.auto_state(d.parse_command("자동 켜기 2시간"), NOW)
+    assert d.auto_active(on2, NOW + timedelta(hours=1)) and not d.auto_active(on2, NOW + timedelta(hours=3))
+    night = d.auto_state(d.parse_command("자동 켜기 22시–8시"), NOW)
+    assert d.auto_active(night, NOW.replace(hour=23)) and d.auto_active(night, NOW.replace(hour=7))
+    assert not d.auto_active(night, NOW.replace(hour=12))
+    assert not d.auto_active({"mode": "off"}, NOW) and d.auto_active({"mode": "always"}, NOW)
+
+
+# ---- 동시 처리 ----
+
+def test_start_blocker_limit_and_overlap():
+    running = [d.Running("A", ("web/recommendation_api",))]
+    assert "겹친다" in d.start_blocker(running, ("web/recommendation_api/main.py",))
+    assert d.start_blocker(running, ("ml/",)) is None
+    assert d.scopes_overlap(("web",), ("web/store",)) and not d.scopes_overlap(("web",), ("web2",))
+    full = [d.Running(x, (x,)) for x in "abc"]
+    assert "상한" in d.start_blocker(full, ("z",))
+    waiting = [d.Running(x, (x,), "pr") for x in "abc"] + [d.Running("h", ("ml",), "human")]
+    assert d.start_blocker(waiting, ("z",)) is None  # PR 대기·사람 필요는 칸을 비운다
+    assert "겹친다" in d.start_blocker(waiting, ("ml/x",))  # 폴더는 계속 차지한다
+
+
+def test_pick_auto_skips_overlapping_beyond_five():
+    overlapping = [task(i) for i in range(1, 7)]
+    free = task(7, description_html=GOOD.replace("web/recommendation_api/main.py", "ml/x.py"))
+    assert d.pick_auto([*overlapping, free], [d.Running("R", ("web",))]).ref == "T-7"
+    blank = task(8, description_html=GOOD.split("<h2>손댈 범위")[0])
+    assert d.pick_auto([blank], [d.Running("R", ("web",))], ("web", "libs")) is None  # 역할 폴더끼리 겹침
+
+
+# ---- 승인, 기록, 예약 ----
+
+def test_approval_problems_and_pr_body():
+    assert d.approval_problems("review", True, True, "abc", "abc") == []
+    assert len(d.approval_problems("review", False, False, "abc", "def")) == 3
+    assert "검수를 기다리는" in d.approval_problems("coding", True, True, "a", "a")[0]
+    assert d.approver_problem("1", "1") is None and "담당자만" in d.approver_problem("9", "1")
+    assert "알 수 없다" in d.approver_problem("", "1") and "서로 다르다" in d.approver_problem("1", "1", "9")
+    assert d.branch_name("MLO01T5R-12") == "agent/mlo01t5r-12" and d.branch_name("X-1", 2) == "agent/x-1-2"
+    body = d.pr_body(task(1), "오재석", NOW, "[통과] 모든 검사를 통과했다.", "1. 충족", "abcdef1234567890")
+    assert "승인한 담당자: 오재석" in body and "승인한 커밋: abcdef123456" in body and "2026-12-22 10:00" in body and "1. API가 200" in body
+
+
+def test_record_roundtrip_and_reservations():
+    rec = {"kind": "reservation", "who": "a", "target": "cluster", "until": NOW.isoformat(), "purpose": "<x>"}
+    assert d.parse_record(d.record_html(rec)) == rec and d.parse_record("<p>no</p>") is None
+    r = d.Reservation("1", "a", "", "cluster", "부하", NOW + timedelta(hours=1))
+    assert d.reservation_conflict([r], "cluster", NOW) == r
+    assert d.reservation_conflict([r], "cluster", NOW + timedelta(hours=2)) is None
+    assert d.reservation_problems("moon", NOW + timedelta(hours=1), NOW)
+    assert d.reservation_problems("cluster", NOW + timedelta(hours=9), NOW)
+    assert d.heartbeat_alive(NOW - timedelta(minutes=5), NOW) and not d.heartbeat_alive(None, NOW)
+    other = d.Reservation("2", "b", "", "cluster", "x", NOW + timedelta(hours=1))
+    assert d.reservation_winner([(12, r), (11, other)], "cluster", NOW) == other
+
+
+# ---- 흐름: 가짜 Plane, git, 상태 파일 ----
+
+STATES = [{"id": "todo", "name": "Todo", "group": "unstarted"}, {"id": "started", "name": "In Progress", "group": "started"},
+          {"id": "done", "name": "Done", "group": "completed"}]
+LABELS = {"에이전트 처리": "agent"}
+
+
+class FakePlane:
+    def __init__(self, tasks):
+        self.tasks = {t.ref: t for t in tasks}
+        self.calls, self.blockers = [], {}
+
+    def cycles(self):
+        return [{"id": "c", "start_date": "2026-12-21T00:00:01+09:00", "end_date": "2026-12-25T23:59:00+09:00"}]
+
+    def cycle_items(self, _cid):
+        return [t for t in self.tasks.values() if "shared" not in t.labels]
+
+    def items(self):
+        return list(self.tasks.values())
+
+    def item(self, ref):
+        return self.tasks[ref]
+
+    def blocked_by(self, item_id):
+        return self.blockers.get(item_id, [])
+
+    def labels(self):
+        return LABELS
+
+    def states(self):
+        return STATES
+
+    def _replace(self, item_id, **kw):
+        for ref, t in self.tasks.items():
+            if t.id == item_id:
+                self.tasks[ref] = d.Task(**{**t.__dict__, **kw})
+
+    def set_state(self, item_id, state_id):
+        self.calls.append(("state", item_id, state_id))
+        self._replace(item_id, state_id=state_id)
+
+    def set_labels(self, item_id, labels):
+        self.calls.append(("labels", item_id, tuple(labels)))
+        self._replace(item_id, labels=tuple(labels))
+
+    def set_description(self, item_id, html):
+        self.calls.append(("desc", item_id))
+        self._replace(item_id, description_html=html)
+
+    def comment(self, item_id, text):
+        self.calls.append(("comment", item_id, text))
+
+    def create(self, name, html, labels, state_id=None):
+        n = len(self.tasks) + 100
+        t = d.Task(id=f"id{n}", ref=f"T-{n}", name=name, labels=tuple(labels), description_html=html, state_id="todo",
+                   sequence_id=n)
+        self.tasks[t.ref] = t
+        self.calls.append(("create", name))
+        return t
+
+
+class FakeGit:
+    def __init__(self):
+        self.calls, self.clean, self.check, self.merged = [], True, (True, "[통과] 모든 검사를 통과했다."), None
+        self.sha, self.existing_pr, self.leftover, self.branches = "sha1", "", [], set()
+        self.removable = True
+
+    def new_worktree(self, repo, path, branch, base):
+        self.calls.append(("worktree", branch, base))
+        self.branches.add(branch)
+
+    def base_commit(self, repo, base):
+        return "devsha"
+
+    def set_branch_scope(self, repo, branch, folders):
+        self.calls.append(("scope", branch, tuple(folders)))
+
+    def branch_exists(self, repo, branch):
+        return branch in self.branches
+
+    def local_only_work(self, path, pushed_sha):
+        return self.leftover
+
+    def remove_worktree(self, repo, path, branch):
+        self.calls.append(("remove", branch))
+        return self.removable, True
+
+    def head(self, path):
+        return self.sha
+
+    def is_clean(self, path):
+        return self.clean
+
+    def has_commits(self, path, base):
+        return True
+
+    def precheck(self, path, base, quality_change=False):
+        self.calls.append(("precheck", base, quality_change))
+        return self.check
+
+    def push(self, path, branch, sha, quality_change=False):
+        self.calls.append(("push", branch, sha, quality_change))
+
+    def update_pr_body(self, path, url, body):
+        self.calls.append(("pr_body", url, body))
+
+    def find_pr(self, path, branch, base=""):
+        return self.existing_pr
+
+    def create_pr(self, path, base, branch, title, body):
+        self.calls.append(("pr", base, branch, body))
+        return "https://github.com/o/r/pull/1"
+
+    def pr_state(self, repo, url):
+        return self.merged, self.sha
+
+    def agent_prs(self, repo):
+        return [{"number": 1, "title": "T-1 태스크1", "headRefName": "agent/t-1"}]
+
+
+class MemStore:
+    def __init__(self):
+        self.data = {"auto": {"mode": "off"}, "last_candidates": [], "running": {}}
+
+    def read(self):
+        import copy
+        return copy.deepcopy(self.data)
+
+    @contextmanager
+    def editing(self):
+        yield self.data
+
+
+def make_flow(tasks, now=NOW):
+    team = Team("https://plane", "ws", "p", "T", "dev", "planner",
+                {"me-login": Member("me-login", "나", "1", "10", "me"), "you": Member("you", "너", "2", "20", "you")})
+    s = Settings("me-login", team, Path("repo"), Path("work"), ("web", "libs"))
+    plane, git, store = FakePlane(tasks), FakeGit(), MemStore()
+    return Flow(s, plane, git, store, now=lambda: now), plane, git, store
+
+
+def test_flow_candidates_then_start_by_number():
+    flow, plane, git, store = make_flow([task(1, priority="low"), task(2, priority="high")])
+    lines = flow.candidates()
+    assert lines[1].startswith("1. [T-2]") and store.data["last_candidates"] == ["T-2", "T-1"]
+    assert "담당자만" in flow.handle("1 시작", "2")[0] and not git.calls
+    out = flow.handle("1 시작", "1")
+    assert "시작했다" in out[0] and ("worktree", "agent/t-2", "dev") in git.calls
+    assert ("state", "id2", "started") in plane.calls and store.data["running"]["T-2"]["phase"] == "coding"
+
+
+def test_flow_start_refuses_overlap_and_blockers():
+    flow, plane, _git, _store = make_flow([task(1), task(2), task(3, description_html=GOOD.replace(
+        "web/recommendation_api/main.py", "ml/a.py"))])
+    plane.blockers["id3"] = ["id1"]
+    flow.start(("T-1",))
+    assert "겹친다" in flow.start(("T-2",))[0]
+    assert "선행 태스크" in flow.start(("T-3",))[0]
+    assert "이미" in flow.start(("T-1",))[0]
+
+
+def test_flow_ready_then_owner_approves_pushes_reviewed_commit_and_closes_after_merge():
+    flow, plane, git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    git.check = (False, "[실패] 하네스 검사")
+    assert "통과하지 못해" in flow.ready("T-1", "요약")[0]
+    git.check = (True, "[통과] 모든 검사를 통과했다.")
+    out = flow.ready("T-1", "1. 충족")
+    assert "T-1 승인" in out[1] and store.data["running"]["T-1"]["phase"] == "review"
+    assert plane.tasks["T-1"].labels == ("agent",)  # 승인 관련 라벨을 쓰지 않는다
+    assert "담당자만" in flow.handle("T-1 승인", "2")[0] and not any(c[0] == "push" for c in git.calls)
+    out = flow.handle("T-1 승인", "1")
+    assert "PR을 만들었다" in out[0] and ("push", "agent/t-1", "sha1", False) in git.calls
+    assert "승인한 담당자: 나" in next(c for c in git.calls if c[0] == "pr")[3]
+    assert any(c[0] == "comment" and "커밋 sha1" in c[2] for c in plane.calls)
+    assert flow.sync() == []
+    git.merged = "MERGED"
+    out = flow.sync()
+    assert "완료로 옮겼다" in out[0] and ("state", "id1", "done") in plane.calls and "T-1" not in store.data["running"]
+
+
+def test_flow_approve_refuses_dirty_worktree_and_unreviewed():
+    flow, _plane, git, _store = make_flow([task(1)])
+    flow.start(("T-1",))
+    assert "검수를 기다리는" in flow.approve("T-1", "1")[0]
+    flow.ready("T-1", "s")
+    git.clean = False
+    assert "push하지 않았다" in flow.approve("T-1", "1")[0] and not any(c[0] == "push" for c in git.calls)
+
+
+def test_flow_commit_after_review_blocks_approval():
+    flow, _plane, git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    git.sha = "sha2"  # 검수 요청 뒤 새 커밋
+    out = flow.approve("T-1", "1")
+    assert "다르다" in out[0] and not any(c[0] == "push" for c in git.calls)
+    assert store.data["running"]["T-1"]["phase"] == "coding"
+    flow.ready("T-1", "s2")
+    assert store.data["running"]["T-1"]["reviewed_sha"] == "sha2"
+
+
+def test_flow_request_changes_then_reapprove_reuses_pr_and_updates_body():
+    flow, plane, git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    flow.approve("T-1", "1")
+    out = flow.handle("T-1 수정 요청 이름을 바꾼다", "1")
+    assert "수정 요청을 받았다" in out[0] and store.data["running"]["T-1"]["phase"] == "coding"
+    assert any(c[0] == "comment" and "이름을 바꾼다" in c[2] for c in plane.calls)
+    git.sha, git.existing_pr = "sha2", "https://github.com/o/r/pull/9"
+    flow.ready("T-1", "s2")
+    out = flow.approve("T-1", "1")
+    assert "기존 PR" in out[0] and sum(1 for c in git.calls if c[0] == "pr") == 1
+    assert any(c[0] == "pr_body" and "sha2" in c[2] for c in git.calls)
+
+
+def test_flow_merge_keeps_local_only_work_and_failed_removal():
+    flow, _plane, git, store = make_flow([task(1), task(2, description_html=GOOD.replace("web/recommendation_api/main.py", "ml/a"))])
+    for ref in ("T-1", "T-2"):
+        flow.start((ref,))
+        flow.ready(ref, "s")
+        flow.approve(ref, "1")
+    git.merged, git.leftover = "MERGED", ["커밋하지 않은 변경"]
+    out = flow.sync()
+    assert "지우지 않았다" in out[0]
+    assert {k["ref"] for k in store.data["kept"]} == {"T-1", "T-2"}
+
+
+def test_flow_quality_task_passes_mode_to_precheck_and_push():
+    quality = GOOD + "<h2>변경 종류</h2><p>품질 변경</p>"
+    flow, _plane, git, _store = make_flow([task(1, description_html=quality)])
+    flow.start(("T-1",))
+    assert "보고서가 필요하다" in flow.ready("T-1", "s")[0]
+    flow.ready("T-1", "s", "# ML 품질 변경 보고서\n- 정밀도 0.31 → 0.33")
+    flow.approve("T-1", "1")
+    assert ("precheck", "dev", True) in git.calls and ("push", "agent/t-1", "sha1", True) in git.calls
+    body = next(c for c in git.calls if c[0] == "pr")[3]
+    assert d.has_quality_report(body) and "0.33" in body
+
+
+def test_flow_start_records_task_scope_and_blank_uses_roles():
+    other = GOOD.replace("web/recommendation_api/main.py", "data-pipeline/data06")
+    flow, _plane, git, _store = make_flow([task(1, description_html=other), task(2, description_html=GOOD.split("<h2>손댈 범위")[0])])
+    flow.start(("T-1",))
+    assert ("scope", "agent/t-1", ("data-pipeline/data06",)) in git.calls
+    out = flow.start(("T-2",))
+    assert "시작했다" in out[0] and "고칠 폴더: web, libs" in out[0] and ("scope", "agent/t-2", ()) in git.calls
+
+
+def test_flow_start_many_keeps_earlier_result_when_later_fails():
+    flow, plane, _git, store = make_flow([task(1), task(2, description_html=GOOD.replace("web/recommendation_api/main.py", "ml/a"))])
+    real = plane.item
+
+    def broken(ref):
+        if ref == "T-2":
+            raise RuntimeError("Plane 연결 실패")
+        return real(ref)
+    plane.item = broken
+    out = flow.start(("T-1", "T-2"))
+    assert "시작했다" in out[0] and "시작 중 오류" in out[1] and store.data["running"]["T-1"]["phase"] == "coding"
+
+
+def test_flow_start_resumes_after_plane_failure():
+    flow, plane, git, store = make_flow([task(1)])
+    calls = {"n": 0}
+    real = plane.set_state
+
+    def flaky(item_id, state_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("Plane 연결 실패")
+        real(item_id, state_id)
+    plane.set_state = flaky
+    assert "시작 중 오류" in flow.start(("T-1",))[0]
+    assert store.data["running"]["T-1"]["phase"] == "starting"
+    out = flow.start(("T-1",))
+    assert "시작했다" in out[0] and store.data["running"]["T-1"]["phase"] == "coding"
+    assert sum(1 for c in git.calls if c[0] == "worktree") == 1
+
+
+def test_flow_restart_keeps_old_work_and_uses_numbered_branch():
+    flow, _plane, _git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.need_human("T-1", "테스트가 틀렸다")
+    out = flow.restart("T-1", "1")
+    assert "시작했다" in out[0] and "남겼다" in out[1]
+    assert store.data["running"]["T-1"]["branch"] == "agent/t-1-2" and store.data["kept"][0]["branch"] == "agent/t-1"
+
+
+def test_flow_restart_interrupted_by_plane_keeps_new_attempt():
+    flow, plane, _git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    plane.comment = lambda *_a: (_ for _ in ()).throw(RuntimeError("Plane 연결 실패"))
+    with pytest.raises(RuntimeError):
+        flow.restart("T-1", "1")
+    assert store.data["running"]["T-1"]["branch"] == "agent/t-1-2"
+    assert store.data["running"]["T-1"]["phase"] == "starting"
+
+
+def test_flow_auto_start_rechecks_switch():
+    flow, _plane, _git, _store = make_flow([task(1)])
+    assert "꺼져 있어" in flow.auto_start("T-1")[0]
+    flow.handle("자동 켜기", "1")
+    assert "시작했다" in flow.auto_start("T-1")[0]
+
+
+def test_flow_holds_task_with_unlinked_prereq():
+    flow, _plane, _git, _store = make_flow([task(1, description_html=GOOD + "<h2>선행 태스크</h2><p>T-7</p>")])
+    lines = flow.candidates()
+    assert any("관계로 연결해야 한다" in ln for ln in lines)
+    assert "관계로 연결해야 한다" in flow.start(("T-1",))[0]
+
+
+def test_flow_auto_on_and_pick():
+    flow, _plane, _git, _store = make_flow([task(1)])
+    assert flow.auto_pick() == []
+    assert "켜짐" in flow.handle("자동 켜기 2시간", "1")[0]
+    assert flow.auto_pick() == ["T-1"]
+    assert flow.auto_pick() == ["T-1 다시 시도 2"]  # 시작되지 않았으면 출력을 바꿔 다시 부르게 한다
+    flow.handle("자동 끄기", "1")
+    assert flow.auto_pick() == []
+
+
+def test_flow_reservation_race_keeps_earliest():
+    flow, plane, _git, _store = make_flow([task(1)])
+    real_create = plane.create
+
+    def racing_create(name, html, labels, state_id=None):
+        rec = {"kind": "reservation", "who": "you", "target": "cluster", "purpose": "먼저",
+               "until": (NOW + timedelta(hours=1)).isoformat()}
+        real_create("[예약] 다른 PC", d.record_html(rec), [])  # 같은 순간 다른 PC가 먼저 등록
+        return real_create(name, html, labels, state_id)
+    plane.create = racing_create
+    out = flow.reserve("cluster", 0.5, "부하 시험")
+    assert "예약하지 않았다" in out[0] and "you" in out[0]
+
+
+def test_flow_reservation_heartbeat_and_status():
+    flow, plane, _git, _store = make_flow([task(1)])
+    assert "예약했다" in flow.reserve("cluster", 0.5, "부하 시험")[0]
+    assert "예약하지 않았다" in flow.reserve("cluster", 1, "다른 시험")[0]
+    flow.heartbeat()
+    flow.heartbeat()
+    assert sum(1 for c in plane.calls if c[0] == "create") == 2  # 예약 1, 생존 신호 1(두 번째는 갱신)
+    status = "\n".join(flow.status())
+    assert "나: Hermes 켜짐" in status and "너: Hermes 꺼짐" in status and "클러스터" in status
+    assert "풀었다" in flow.release("cluster")[0]
+
+
+# ---- 설정과 설치 계획 ----
+
+TEAM = {"plane": {"base_url": "https://p", "workspace": "w", "project_id": "x", "project_identifier": "T"},
+        "planner": {"discord_id": "9"},
+        "members": {"me": {"name": "나", "discord_id": "1", "channel_id": "10", "plane_user_id": "u"}}}
+
+
+def test_team_problems_and_parse():
+    assert team_problems(TEAM) == []
+    assert any("비밀값" in p for p in team_problems({**TEAM, "note": "ghp_abc"}))
+    assert any("channel_id" in p for p in team_problems({**TEAM, "members": {"me": {"name": "나"}}}))
+    team = parse_team(TEAM)
+    assert team.labels == {"agent": "에이전트 처리"} and team.members["me"].coder == "claude"
+
+
+def test_install_plans():
+    m = parse_team(TEAM).members["me"]
+    env = install.plan_env("DISCORD_BOT_TOKEN=keep\nDISCORD_ALLOWED_USERS=old\n", m, "9")
+    assert "DISCORD_BOT_TOKEN=keep" in env and "DISCORD_ALLOWED_USERS=1,9" in env
+    assert "DISCORD_ALLOWED_CHANNELS=10" in env and "DISCORD_HOME_CHANNEL=10" in env
+    soul = install.plan_soul(install.SOUL_TEMPLATE.read_text(encoding="utf-8"), m, Path("C:/h"))
+    assert "{" + "NAME}" not in soul and "C:/h/harness/hermes_flow/cli.py" in soul
+    assert install.mcp_registered("  plane            uvx plane-mcp-server   all   ✓ enabled\n")
+    assert not install.mcp_registered("  No MCP servers configured.\n  plane-x  y\n")
+    assert install.mcp_disabled("  plane            uvx plane-mcp-server   all   \x1b[2m✗ disabled\x1b[0m\n")
+    assert not install.mcp_disabled("  plane            uvx plane-mcp-server   all   ✓ enabled\n")
+    jobs = install.plan_cron(m)
+    assert [j["name"] for j in jobs] == ["팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 자동 시작"]
+    assert "discord:10" in jobs[0]["args"] and "--no-agent" in jobs[0]["args"]
+    mcp = install.plan_mcp(parse_team(TEAM))
+    assert mcp[-2:] == ["--args", "plane-mcp-server"] and "PLANE_API_KEY=${PLANE_API_KEY}" in mcp
+    assert "sys.executable" in install.plan_script(Path("C:/h/cli.py"), "sync")
+
+
+def test_installer_cron_list_fixes_paused_and_wrong_channel():
+    member = Member("me-login", "나", "1", "10", "me")
+    planned = install.plan_cron(member)
+    listing = ("  job1 \x1b[32m[active]\x1b[0m\n    Name:      팀 후보 알림\n    Schedule:  0 9 * * 1-5\n"
+               "    Deliver:   discord:99\n\n  job2 [paused]\n    Name:      팀 병합 확인\n    Deliver:   discord:10\n\n"
+               "  job3 [active]\n    Name:      팀 생존 신호\n    Deliver:   local\n")
+    listed = install.parse_cron_list(listing)
+    assert listed["팀 병합 확인"] == {"id": "job2", "state": "paused", "deliver": "discord:10"}
+    assert install.cron_fixes(listed, planned) == [["cron", "edit", "job1", "--deliver", "discord:10"],
+                                                   ["cron", "resume", "job2"]]
+    problems = install.job_problems(listed, planned)
+    assert any("discord:99" in p for p in problems) and any("paused" in p for p in problems)
+    assert any("팀 자동 시작" in p and "등록되지" in p for p in problems)
+
+
+def test_flow_ready_refuses_second_review_and_commit_during_precheck():
+    flow, _plane, git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    git.sha = "sha2"
+    assert "이미 담당자 승인을 기다리는" in flow.ready("T-1", "s2")[0]
+    assert store.data["running"]["T-1"]["reviewed_sha"] == "sha1"
+    flow2, _p, git2, _s = make_flow([task(1)])
+    flow2.start(("T-1",))
+    real = git2.precheck
+
+    def moving(path, base, quality_change=False):
+        git2.sha = "sha9"  # 검사 중에 새 커밋
+        return real(path, base, quality_change)
+    git2.precheck = moving
+    assert "바뀌었다" in flow2.ready("T-1", "s")[0]
+
+
+def test_flow_tracks_open_pr_during_revision_and_restart_refuses_open_pr():
+    flow, _plane, git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    flow.approve("T-1", "1")
+    flow.handle("T-1 수정 요청 이름", "1")
+    git.merged = "OPEN"
+    assert "열린 PR" in flow.restart("T-1", "1")[0]
+    git.merged = "MERGED"
+    out = flow.sync()
+    assert "완료로 옮겼다" in out[0] and "T-1" not in store.data["running"]
+
+
+def test_flow_human_task_released_when_finished_in_plane():
+    flow, plane, _git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.need_human("T-1", "권한 필요")
+    assert flow.sync() == []
+    plane.set_state("id1", "done")
+    out = flow.sync()
+    assert "점유를 풀었다" in out[0] and "T-1" not in store.data["running"] and store.data["kept"][0]["ref"] == "T-1"
+
+
+def test_flow_auto_start_rechecks_under_lock_and_task_status():
+    flow, plane, _git, store = make_flow([task(1)])
+    flow.handle("자동 켜기", "1")
+    real = plane.item
+
+    def turn_off(ref):
+        store.data["auto"] = {"mode": "off"}  # Plane을 읽는 동안 꺼짐
+        return real(ref)
+    plane.item = turn_off
+    assert "꺼져 있어" in flow.auto_start("T-1")[0] and "T-1" not in store.data["running"]
+    plane.item = real
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    assert "담당자 검수 대기" in flow.task_status("T-1")[0] and "sha1" in flow.task_status("T-1")[0]
+    assert "처리 중인 태스크가 아니다" in flow.task_status("T-9")[0]
+
+
+def test_flow_heartbeat_records_phases_and_rules_commit():
+    flow, plane, _git, _store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.heartbeat()
+    beat = next(t for t in plane.tasks.values() if t.name.startswith("[생존 신호]"))
+    rec = d.parse_record(beat.description_html)
+    assert rec["running"] == {"T-1": "coding"} and rec["rules_commit"] == "devsha"
+    assert "처리 중 T-1" in "\n".join(flow.status())
+
+
+def test_flow_change_request_on_pr_respects_parallel_limit_and_restart_needs_pr_state():
+    tasks = [task(i, description_html=GOOD.replace("web/recommendation_api/main.py", f"ml/f{i}")) for i in range(1, 5)]
+    flow, _plane, git, store = make_flow(tasks)
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    flow.approve("T-1", "1")  # PR 대기: 칸을 비운다
+    flow.start(("T-2", "T-3", "T-4"))
+    out = flow.handle("T-1 수정 요청 다시", "1")
+    assert "동시에 처리하는" in out[0] and store.data["running"]["T-1"]["phase"] == "pr"
+    git.merged = None  # GitHub 조회 실패
+    store.data["running"]["T-1"]["phase"] = "human"
+    assert "PR 상태를 읽지 못해" in flow.restart("T-1", "1")[0]
+
+
+def test_flow_human_task_with_reopened_merged_pr_closes():
+    flow, _plane, git, store = make_flow([task(1)])
+    flow.start(("T-1",))
+    flow.ready("T-1", "s")
+    flow.approve("T-1", "1")
+    git.merged = "CLOSED"
+    flow.sync()
+    assert store.data["running"]["T-1"]["phase"] == "human"
+    git.merged = "MERGED"
+    out = flow.sync()
+    assert "완료로 옮겼다" in out[0] and "T-1" not in store.data["running"]

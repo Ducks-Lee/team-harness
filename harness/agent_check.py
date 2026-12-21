@@ -2,8 +2,11 @@
 
 저장소 루트에서 쓴다. 표준 라이브러리만 쓴다.
   python harness/agent_check.py check --repo <PR 저장소> --base <기준 SHA> --head <머리 SHA> --author <로그인> --branch <브랜치>
+         [--task-scope <폴더> ...]
       ① 보호 파일(규칙, 검사 설정, 워크플로, 의존성 목록)을 바꾸지 않았다
-      ② 바꾼 파일이 push한 사람 역할의 폴더 안이다(`harness/roles.json`)
+      ② 바꾼 파일이 push한 사람 역할의 폴더 안이다(`harness/roles.json`). --task-scope가 있으면 역할 폴더 대신
+         그 폴더 안이어야 한다. 태스크의 '고칠 폴더'로, Hermes가 태스크를 시작할 때 브랜치 설정
+         (branch.<브랜치>.harnessScope)에 남긴다. 역할 밖 폴더여도 된다
       ③ 첫 커밋은 테스트 파일만 바꿨고, 그 뒤 커밋은 첫 커밋이 바꾼 테스트를 다시 바꾸지 않았다
   python harness/agent_check.py red-plan --repo <PR 저장소> --base <기준 SHA> --head <머리 SHA>
       첫 커밋의 테스트를 어느 시험 묶음으로 돌릴지 JSON으로 출력한다
@@ -139,8 +142,45 @@ def role_scopes(author: str, roles: dict) -> tuple[list[str], str | None]:
     return scopes, None
 
 
-def scope_problems(changed, scopes) -> list[str]:
-    return [f"{p}: 역할 폴더({', '.join(scopes)}) 밖의 파일이다"
+TASK_HINT = ("브랜치 이름이나 커밋 메시지에 태스크 번호(예: MLO01T5R-12)를 넣고, "
+             "그 태스크의 '고칠 폴더' 칸에 폴더를 적으면 통과한다")
+
+
+def human_outside(changed, author: str, roles: dict, task_folders=()) -> tuple[list[str], list[str] | None]:
+    """사람이 만든 브랜치(agent/ 아님)에서 허용 범위 밖의 파일.
+    허용: 역할 폴더, 공용 폴더(common 역할), 태스크의 '고칠 폴더'.
+    roles.json에 없는 계정(PM 등)이나 역할 이름이 틀린 계정은 검사하지 않는다: (빈 목록, None).
+    돌려주는 값: (밖의 파일, 역할 폴더 목록)."""
+    members = {k.lower(): v for k, v in roles.get("members", {}).items()}
+    if author.lower() not in members:
+        return [], None
+    scopes, why = role_scopes(author, roles)
+    if why:
+        return [], None
+    common = roles.get("roles", {}).get("common", [])
+    allowed = [*scopes, *common, *task_folders]
+    return [p for p in changed if not in_scope(p, allowed)], [s for s in scopes if s not in common]
+
+
+def human_scope_problems(changed, author: str, roles: dict, task_folders=(), refs=(),
+                         plane_problem: str = "") -> list[str]:
+    """사람 브랜치의 역할 밖 파일 문제(push 직전 검사와 PR 확인이 같이 쓴다). 문제가 없으면 빈 목록."""
+    outside, own = human_outside(changed, author, roles, task_folders)
+    if not outside:
+        return []
+    shown = ", ".join(outside[:10]) + (f" 외 {len(outside) - 10}개" if len(outside) > 10 else "")
+    problems = [f"역할 폴더({', '.join(own or [])}) 밖의 파일이다: {shown}"]
+    if refs and not plane_problem:
+        found = ", ".join(task_folders) if task_folders else "비어 있음"
+        problems.append(f"찾은 태스크 {', '.join(refs)}의 '고칠 폴더': {found}")
+    problems.append(TASK_HINT)
+    if plane_problem:
+        problems.append(f"{plane_problem}. 그래서 역할 폴더와 공용 폴더만 허용했다")
+    return problems
+
+
+def scope_problems(changed, scopes, label: str = "역할 폴더") -> list[str]:
+    return [f"{p}: {label}({', '.join(scopes)}) 밖의 파일이다"
             for p in changed if not matches_any(p, PROTECTED) and not in_scope(p, scopes)]
 
 
@@ -390,8 +430,14 @@ def run_check(args) -> list[str]:
     changed = _changed(args.repo, merge_base, args.head)
     roles = json.loads(Path(args.roles).read_text(encoding="utf-8"))
     scopes, why = role_scopes(args.author, roles)
+    task_scope = [s.strip("/") for s in (args.task_scope or []) if s.strip("/")]
     problems = protected_problems(changed)
-    problems += [why] if why else scope_problems(changed, scopes)
+    if why:
+        problems.append(why)
+    elif task_scope:
+        problems += scope_problems(changed, task_scope, "태스크의 고칠 폴더")
+    else:
+        problems += scope_problems(changed, scopes)
     first = _changed(args.repo, f"{shas[0]}^", shas[0])
     problems += first_commit_problems(first)
     # 첫 부모 줄기뿐 아니라 병합으로 들어온 옆줄 커밋도 본다. 기준 브랜치를 병합해 들어온 커밋은 pr_commits가 뺀다.
@@ -500,6 +546,7 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--author", required=True)
     check.add_argument("--branch", required=True)
     check.add_argument("--roles", default=str(ROLES_FILE))
+    check.add_argument("--task-scope", nargs="*", default=[], help="이 태스크의 고칠 폴더(있으면 역할 폴더 대신 쓴다)")
     for name in ("red-run", "green-run"):
         run = sub.add_parser(name)
         run.add_argument("--repo", default=".")

@@ -162,6 +162,7 @@ def team(tmp_path, monkeypatch):
     _git(work, "commit", "-qm", "store")
     calls = []
     monkeypatch.setattr(local_check, "harness_version", lambda: "1.0.0+abc")
+    monkeypatch.setenv("HARNESS_GITHUB_LOGIN", "not-in-roles")  # gh 로그인이 없는 PC에서도 같게 돈다(역할 검사 제외 계정)
     monkeypatch.setattr(local_check, "_run_docker", lambda t, s, p, w, logs: calls.append(s.groups) or ([], ["가짜"]))
     return work, calls
 
@@ -317,3 +318,37 @@ def test_agent_check_failure_is_judged_by_exit_code_not_output_shape(tmp_path, m
     target = local_check.Target(tmp_path, "h", "agent/x")
     problems, _ = local_check._agent_checks(target, "b", tmp_path, "kim")
     assert problems and "에이전트 규칙 검사 실패" in problems[0]
+
+
+def test_branch_scope_is_read_from_branch_config_and_human_scope_blocks_outside_role(tmp_path, monkeypatch):
+    from harness.task_scope import TaskScope
+    repo = tmp_path / "r"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "dev", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "branch.agent/t-1.harnessScope", "data-pipeline/data06 ml/x"],
+                   check=True)
+    assert local_check.branch_scope(repo, "agent/t-1") == ["data-pipeline/data06", "ml/x"]
+    assert local_check.branch_scope(repo, "agent/t-2") == [] and local_check.branch_scope(repo, None) == []
+    target = local_check.Target(repo, "HEAD", "agent/t-1", "origin/dev")
+    assert local_check.human_scope(target, "HEAD").problems == []
+    monkeypatch.setattr(local_check, "github_login", lambda r: "1ritaron8")
+    monkeypatch.setattr(local_check, "changed_files", lambda r, b, h: ["web/a.py", "ml/b.py", "libs/c.py"])
+    monkeypatch.setattr(local_check, "commit_messages", lambda r, b, h: ["MLO01T5R-4 작업"])
+    human = local_check.Target(repo, "HEAD", "feat/x", "origin/dev")
+    seen = []
+
+    def no_task(branch, messages):
+        seen.append((branch, messages))
+        return TaskScope(plane_problem="Plane 설정이 없다(PLANE_API_KEY)")
+
+    blocked = local_check.human_scope(human, "HEAD", no_task)
+    text = "\n".join(blocked.problems)
+    assert "ml/b.py" in text and "libs/c.py" not in text and "PLANE_API_KEY" in text and "태스크 번호" in text
+    assert seen == [("feat/x", ["MLO01T5R-4 작업"])]
+    allowed = local_check.human_scope(human, "HEAD", lambda b, m: TaskScope(["MLO01T5R-4"], ["ml"]))
+    assert allowed.problems == []
+    monkeypatch.setattr(local_check, "github_login", lambda r: "someone-else")
+    skipped = local_check.human_scope(human, "HEAD", no_task)
+    assert skipped.problems == [] and "역할이 없어" in skipped.notes[0]
+
+

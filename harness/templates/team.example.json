@@ -1,0 +1,29 @@
+{
+  "plane": {
+    "base_url": "https://plane.example.com",
+    "workspace": "워크스페이스-주소-이름",
+    "project_id": "프로젝트-UUID",
+    "project_identifier": "MLO01T5R"
+  },
+  "base_branch": "dev",
+  "planner": {
+    "name": "기획자 이름",
+    "discord_id": "기획자 Discord 사용자 ID"
+  },
+  "members": {
+    "github-login": {
+      "name": "팀원 이름",
+      "discord_id": "팀원 Discord 사용자 ID",
+      "channel_id": "팀원 전용 채널 ID",
+      "plane_user_id": "팀원 Plane 사용자 UUID",
+      "coder": "claude"
+    }
+  },
+  "labels": {
+    "agent": "에이전트 처리"
+  },
+  "states": {
+    "started": "In Progress",
+    "done": "Done"
+  }
+}

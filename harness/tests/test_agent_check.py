@@ -5,8 +5,25 @@ import sys
 from pathlib import Path
 
 from harness.agent_check import (
-    PROTECTED, case_key, drop_existing, first_commit_problems, in_scope, judge_green, judge_red, junit_cases, locked_problems, main, matches_any,
-    merge_edit_problems, node_cases, source_case_keys, protected_problems, red_plan, role_scopes, safe_line, scope_problems,
+    PROTECTED,
+    case_key,
+    drop_existing,
+    first_commit_problems,
+    in_scope,
+    judge_green,
+    judge_red,
+    junit_cases,
+    locked_problems,
+    main,
+    matches_any,
+    merge_edit_problems,
+    node_cases,
+    protected_problems,
+    red_plan,
+    role_scopes,
+    safe_line,
+    scope_problems,
+    source_case_keys,
 )
 
 ROLES = {"roles": {"backend": ["web"], "ml": ["ml", "mlops"]}, "members": {"Alice": ["backend"], "bob": ["ml", "x"]}}
@@ -241,7 +258,7 @@ def test_first_commit_with_code_fails_and_human_branch_is_skipped(tmp_path, caps
 
 
 def test_merge_from_base_branch_does_not_count_as_change(tmp_path, capsys):
-    repo, base = _repo(tmp_path)
+    repo, _base = _repo(tmp_path)
     _commit(repo, {"web/recommendation_api/test_f.py": "def test_f():\n    assert False\n"}, "test")
     _git(repo, "checkout", "-q", "dev")
     new_base = _commit(repo, {"ml/y.py": "Y = 1\n", "harness/z.md": "z\n"}, "other work on dev")
@@ -252,7 +269,7 @@ def test_merge_from_base_branch_does_not_count_as_change(tmp_path, capsys):
 
 
 def test_merge_commit_that_rewrites_a_locked_test_during_conflict_fails(tmp_path, capsys):
-    repo, base = _repo(tmp_path)
+    repo, _base = _repo(tmp_path)
     _commit(repo, {"web/recommendation_api/test_f.py": "def test_f():\n    assert False\n"}, "test")
     _git(repo, "checkout", "-q", "dev")
     new_base = _commit(repo, {"web/recommendation_api/test_f.py": "def test_f():\n    assert 0\n"}, "dev edit")
@@ -443,7 +460,7 @@ def test_locked_test_change_brought_by_merging_another_branch_is_caught(tmp_path
 
 
 def test_dev_merged_into_branch_still_does_not_count_even_after_side_commits(tmp_path, capsys):
-    repo, base = _repo(tmp_path)
+    repo, _base = _repo(tmp_path)
     _commit(repo, {"web/recommendation_api/test_f.py": "def test_f():\n    assert False\n"}, "test")
     _git(repo, "checkout", "-q", "dev")
     new_base = _commit(repo, {"ml/y.py": "Y = 1\n"}, "dev work")
@@ -458,3 +475,133 @@ def test_local_check_runs_red_and_green_per_group_in_containers():
     from harness import local_check
     assert "red-run" in local_check.agent_run_script("red-run", "store") and "--group store" in local_check.agent_run_script("red-run", "store")
     assert "green-run" in local_check.agent_run_script("green-run", "data")
+
+
+def test_task_scope_replaces_role_folders(tmp_path, capsys):
+    repo, base = _repo(tmp_path)
+    _commit(repo, {"web/recommendation_api/test_f.py": "def test_f():\n    assert False\n"}, "test")
+    _commit(repo, {"data-pipeline/data06/x.py": "X = 1\n", "ml/y.py": "Y = 1\n", "web/store/z.py": "Z = 1\n",
+                   "web/recommendation_api/app.py": "def f():\n    return 1\n"}, "code")
+    head = _git(repo, "rev-parse", "HEAD")
+    rc = main(["check", "--repo", str(repo), "--base", base, "--head", head, "--author", "alice",
+               "--branch", "agent/T-1", "--roles", str(_roles(tmp_path)),
+               "--task-scope", "data-pipeline/data06", "web/recommendation_api"])
+    out = capsys.readouterr().out
+    assert rc == 1 and "ml/y.py: 태스크의 고칠 폴더" in out and "web/store/z.py: 태스크의 고칠 폴더" in out
+    assert "data-pipeline/data06/x.py" not in out and "app.py: " not in out
+
+
+def test_human_branch_blocks_outside_role_but_allows_common_task_folders_and_unknown_accounts():
+    from harness.agent_check import human_scope_problems
+    roles = {"roles": {"backend": ["web"], "common": ["libs", "scripts", "verification"]},
+             "members": {"alice": ["backend", "common"]}}
+    problems = human_scope_problems(["web/a.py", "libs/b.py", "ml/c.py"], "Alice", roles)
+    assert "ml/c.py" in problems[0] and "libs/b.py" not in problems[0] and "역할 폴더(web)" in problems[0]
+    assert any("태스크 번호" in p and "고칠 폴더" in p for p in problems)
+    assert human_scope_problems(["web/a.py", "scripts/x.py"], "alice", roles) == []
+    assert human_scope_problems(["ml/c.py"], "Ducks-Lee", roles) == []  # roles.json에 없는 계정은 검사 제외
+    assert human_scope_problems(["ml/c.py"], "alice", roles, task_folders=["ml"], refs=["T-1"]) == []
+    shown = human_scope_problems(["ml/c.py"], "alice", roles, task_folders=["mlops"], refs=["T-1"])
+    assert any("T-1" in p and "mlops" in p for p in shown)
+    failed = human_scope_problems(["ml/c.py"], "alice", roles, plane_problem="Plane에서 태스크(T-1)를 읽지 못했다: HTTP 401")
+    assert any("HTTP 401" in p and "역할 폴더와 공용 폴더만 허용" in p for p in failed)
+
+
+def test_task_refs_branch_first_then_commit_messages():
+    from harness.task_scope import find_refs, refs_by_priority
+    assert find_refs(["feat/mlo01t5r-12-x", "MLO01T5R-12 again", "MLO01T5R-3"], "MLO01T5R") == ["MLO01T5R-12", "MLO01T5R-3"]
+    assert find_refs(["XMLO01T5R-1", "MLO01T5R-x"], "MLO01T5R") == []
+    assert find_refs(["MLO01T5R-1"], "") == []
+    assert refs_by_priority("feat/MLO01T5R-7", ["MLO01T5R-8"], "MLO01T5R") == ["MLO01T5R-7"]
+    assert refs_by_priority("feat/x", ["fix MLO01T5R-8", "MLO01T5R-9 too"], "MLO01T5R") == ["MLO01T5R-8", "MLO01T5R-9"]
+
+
+def test_task_scope_resolve_reads_folders_and_reports_plane_failure():
+    from types import SimpleNamespace
+
+    from harness import task_scope
+    cfg, why = task_scope.config_from({"PLANE_API_KEY": "k", "PLANE_BASE_URL": "https://p", "PLANE_WORKSPACE": "w",
+                                       "PLANE_PROJECT_ID": "pid", "PLANE_PROJECT_IDENTIFIER": "T"})
+    assert cfg and not why
+    none, why2 = task_scope.config_from({})
+    assert none is None and "PLANE_API_KEY" in why2
+    html = {"T-1": "<h2>고칠 폴더</h2><ul><li>ml/a</li></ul>", "T-2": "<h2>고칠 폴더</h2><ul><li>mlops</li><li>ml/a</li></ul>"}
+
+    class Fake:
+        def __init__(self, *a, **k):
+            pass
+
+        def item(self, ref):
+            return SimpleNamespace(description_html=html[ref])
+
+    found = task_scope.resolve("feat/x", ["T-1 그리고 T-2"], cfg, "", Fake)
+    assert found.refs == ["T-1", "T-2"] and found.folders == ["ml/a", "mlops"] and not found.plane_problem
+
+    class Broken(Fake):
+        def item(self, ref):
+            raise RuntimeError("HTTP 500")
+
+    bad = task_scope.resolve("feat/T-1", [], cfg, "", Broken)
+    assert bad.folders == [] and "HTTP 500" in bad.plane_problem
+    assert task_scope.resolve("feat/x", [], None, "Plane 설정이 없다").plane_problem == "Plane 설정이 없다"
+
+
+def test_pr_scope_judge_uses_author_and_task_folders():
+    from harness import scope_check
+    from harness.task_scope import TaskScope
+    roles = {"roles": {"backend": ["web"], "common": ["libs"]}, "members": {"alice": ["backend", "common"]}}
+    ok, lines = scope_check.judge(["web/a.py"], "alice", roles, "feat/x", [], None, "없음")
+    assert ok
+    ok, lines = scope_check.judge(["ml/a.py"], "bob", roles, "feat/x", [], None, "없음")
+    assert ok and "역할이 없어" in lines[0]
+    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/x", [], None, "PLANE_API_KEY가 없어 Plane을 읽지 않았다",
+                                  resolve=lambda b, m, c, w: TaskScope(plane_problem=w))
+    assert not ok and any("PLANE_API_KEY" in x for x in lines)
+    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/T-1", [], object(), "",
+                                  resolve=lambda b, m, c, w: TaskScope(["T-1"], ["ml"]))
+    assert ok and "T-1" in lines[0]
+    assert scope_check.release_pr("dev", "main", True) and not scope_check.release_pr("dev", "main", False)
+
+
+def test_codeowners_from_roles():
+    from harness.codeowners import build_codeowners
+    roles = {"roles": {"backend": ["web"], "ml": ["ml", "mlops"], "infra": ["infra", "mlops"],
+                       "common": ["libs"]},
+             "members": {"a": ["backend", "common"], "b": ["ml", "common"], "c": ["infra", "common"]},
+             "codeowners": {"pm": "pm1", "rule_paths": ["/harness/", "**/AGENTS.md"],
+                            "extra": [{"path": "/ml/serve.py", "owners": ["b", "a"]}]}}
+    text = build_codeowners(roles)
+    lines = text.splitlines()
+    assert "/web/ @a" in lines and "/mlops/ @b @c" in lines and "/libs/ @pm1" in lines
+    assert lines.index("/ml/serve.py @b @a") > lines.index("/ml/ @b")  # 아래 줄이 우선한다
+    assert lines[-1] == "**/AGENTS.md @pm1" and "/harness/ @pm1" in lines
+    real = json.loads((Path(__file__).resolve().parents[1] / "roles.json").read_text(encoding="utf-8"))
+    assert "/harness/ @Ducks-Lee" in build_codeowners(real)
+
+
+def test_pr_scope_check_never_prints_plane_key_on_failure():
+    from harness import scope_check, task_scope
+    roles = {"roles": {"backend": ["web"], "common": ["libs"]}, "members": {"alice": ["backend", "common"]}}
+    key = "plane_api_secretvalue123"
+    cfg, _ = task_scope.config_from({"PLANE_API_KEY": key, "PLANE_BASE_URL": "http://127.0.0.1:9", "PLANE_WORKSPACE": "w",
+                                     "PLANE_PROJECT_ID": "p", "PLANE_PROJECT_IDENTIFIER": "T"})
+    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/T-1", [], cfg, "")
+    text = "\n".join(lines)
+    assert not ok and "Plane에서 태스크(T-1)를 읽지 못했다" in text and key not in text
+
+
+def test_pr_scope_judge_agent_branch_uses_task_folders_only():
+    from harness import scope_check
+    from harness.task_scope import TaskScope
+    roles = {"roles": {"backend": ["web"], "common": ["libs"]}, "members": {"alice": ["backend", "common"]}}
+    ok, lines = scope_check.judge(["web/a.py"], "alice", roles, "agent/t-1", [], object(), "",
+                                  resolve=lambda b, m, c, w: TaskScope(["T-1"], ["web/api"]))
+    assert not ok and "태스크의 고칠 폴더" in lines[0]
+    ok, _ = scope_check.judge(["web/api/a.py"], "alice", roles, "agent/t-1", [], object(), "",
+                              resolve=lambda b, m, c, w: TaskScope(["T-1"], ["web/api"]))
+    assert ok
+    ok, _ = scope_check.judge(["web/a.py"], "alice", roles, "agent/t-1", [], None, "없음",
+                              resolve=lambda b, m, c, w: TaskScope())
+    assert ok
+    ok, lines = scope_check.judge(["web/a.py"], "bob", roles, "agent/t-1", [], None, "없음")
+    assert not ok and "역할" in lines[0]

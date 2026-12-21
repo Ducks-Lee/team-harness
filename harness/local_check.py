@@ -2,6 +2,7 @@
 
 순서
   1. 기준 브랜치(origin/dev)와의 갈림점(merge-base)과 바뀐 파일을 구해 검사 범위를 정한다.
+     사람 브랜치(agent/ 아님)는 역할·공용 폴더·태스크 '고칠 폴더' 밖 파일이 있으면 여기서 바로 실패한다(통과 기록보다 먼저 본다).
   2. 같은 (커밋, 갈림점, 하네스 판, 작업 폴더 깨끗함) 묶음의 통과 기록이 있으면 다시 돌리지 않는다.
   3. 에이전트 규칙(agent/ 브랜치): 보호 파일, 역할 폴더, 첫 커밋 테스트, 잠긴 테스트를 git 기록으로 본다.
   4. 검증 절차 파일이 바뀌었으면 절차 점검을 돌린다.
@@ -145,7 +146,8 @@ def make_key(target: Target, merge_base: str, login: str | None) -> dict:
     """에이전트 브랜치는 검사가 더 많으므로(2장) 브랜치 종류와 push한 사람도 열쇠에 넣는다."""
     key = local_plan.record_key(target.head, merge_base, harness_version(), is_clean(target.repo))
     agent = is_agent_branch(target.branch)
-    key.update(quality_change=target.quality_change, agent_branch=agent, login=(login or "") if agent else "")
+    key.update(quality_change=target.quality_change, agent_branch=agent, login=(login or "") if agent else "",
+               task_scope=" ".join(branch_scope(target.repo, target.branch)) if agent else "")
     return key
 
 
@@ -158,6 +160,50 @@ def _child(cmd: list[str], extra_env: dict | None = None) -> subprocess.Complete
                           env={**os.environ, **CHILD_ENV, **(extra_env or {})})
 
 
+def branch_scope(repo: Path, branch: str | None) -> list[str]:
+    """Hermes가 태스크를 시작할 때 남긴 태스크의 '고칠 폴더'(git config branch.<브랜치>.harnessScope)."""
+    if not branch:
+        return []
+    return git(repo, "config", "--get", f"branch.{branch}.harnessScope", check=False).split()
+
+
+def commit_messages(repo: Path, base: str, head: str) -> list[str]:
+    raw = git(repo, "log", "--format=%B%x00", f"{base}..{head}", check=False)
+    return [m.strip() for m in raw.split("\0") if m.strip()]
+
+
+@dataclass
+class HumanScope:
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def human_scope(target: Target, merge_base: str, resolve_task=None) -> HumanScope:
+    """사람이 만든 브랜치의 역할 폴더 검사(막음). 역할·공용 폴더 밖 파일이 있을 때만 태스크와 Plane을 본다.
+    resolve_task: 시험에서 바꿔 끼우는 (브랜치, 커밋 메시지) → TaskScope 함수."""
+    if is_agent_branch(target.branch):
+        return HumanScope()
+    from harness import task_scope
+    from harness.agent_check import ROLES_FILE, human_outside, human_scope_problems
+    roles = json.loads(ROLES_FILE.read_text(encoding="utf-8"))
+    login = github_login(target.repo)
+    if not login:
+        return HumanScope(problems=["GitHub 로그인 이름을 몰라 역할 폴더를 확인하지 못했다"
+                                    "(gh auth login 또는 git config harness.githubLogin <이름>)"])
+    changed = changed_files(target.repo, merge_base, target.head)
+    outside, own = human_outside(changed, login, roles)
+    if own is None:
+        return HumanScope(notes=[f"[알림] `{login}`은 harness/roles.json에 역할이 없어 역할 폴더 검사를 하지 않았다"])
+    if not outside:
+        return HumanScope()
+    if resolve_task is None:
+        def resolve_task(branch, messages):
+            cfg, why = task_scope.local_config()
+            return task_scope.resolve(branch, messages, cfg, why)
+    found = resolve_task(target.branch or "", commit_messages(target.repo, merge_base, target.head))
+    return HumanScope(problems=human_scope_problems(changed, login, roles, found.folders, found.refs, found.plane_problem))
+
+
 def _agent_checks(target: Target, base_sha: str, workdir: Path, login: str | None) -> tuple[list[str], dict | None]:
     """에이전트 규칙(git 기록만 봄)과 선행 실패 계획. agent/ 브랜치가 아니면 건너뛴다."""
     if not is_agent_branch(target.branch):
@@ -167,8 +213,9 @@ def _agent_checks(target: Target, base_sha: str, workdir: Path, login: str | Non
     if not login:
         problems.append("GitHub 로그인 이름을 몰라 역할 폴더를 확인하지 못했다(gh auth login 또는 git config harness.githubLogin <이름>)")
     else:
+        extra = branch_scope(target.repo, target.branch)
         out = _child([*checker, "check", "--repo", str(target.repo), "--base", base_sha, "--head", target.head,
-                      "--author", login, "--branch", target.branch])
+                      "--author", login, "--branch", target.branch, *(["--task-scope", *extra] if extra else [])])
         if out.returncode != 0:  # 출력 모양과 상관없이 종료 코드로 판정한다
             found = [ln for ln in out.stdout.splitlines() if ln.startswith("문제 ")]
             problems += found or [f"에이전트 규칙 검사 실패: {(out.stdout + out.stderr).strip()[-500:]}"]
@@ -253,10 +300,14 @@ def run(target: Target, use_cache: bool = True) -> Outcome:
     merge_base = git(target.repo, "merge-base", base_sha, target.head).strip()
     login = github_login(target.repo) if is_agent_branch(target.branch) else None
     key = make_key(target, merge_base, login)
+    human = human_scope(target, merge_base)
+    notes = human.notes
+    if human.problems:  # push가 막힐 것이므로 오래 걸리는 Docker 검사는 돌리지 않는다
+        return Outcome(False, [*notes, "[실패] 아래를 고친 뒤 다시 돌린다."] + [f"  - {p}" for p in human.problems], False, key)
     if use_cache and local_plan.find_reusable(load_records(target.repo), key):
-        return Outcome(True, [f"같은 커밋의 통과 기록이 있어 검사를 다시 돌리지 않았다({target.head[:12]})"], True, key)
+        return Outcome(True, [f"같은 커밋의 통과 기록이 있어 검사를 다시 돌리지 않았다({target.head[:12]})", *notes], True, key)
     scope = local_plan.decide_scope(changed_files(target.repo, merge_base, target.head))
-    lines = [f"검사 대상 커밋 {target.head[:12]}, 기준 {target.base_ref}와의 갈림점 {merge_base[:12]}", *scope.notes()]
+    lines = [f"검사 대상 커밋 {target.head[:12]}, 기준 {target.base_ref}와의 갈림점 {merge_base[:12]}", *scope.notes(), *notes]
     log_dir = git_dir(target.repo) / "harness" / "logs" / datetime.now().strftime("%Y%m%d-%H%M%S")
     log_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="harness-") as tmp:

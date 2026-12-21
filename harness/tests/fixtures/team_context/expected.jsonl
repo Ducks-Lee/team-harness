@@ -1,0 +1,18 @@
+{"type":"user","cwd":"C:\\team\\repo","message":{"content":"접속 <내부IP> 확인, 메일 <이메일>, <내부IP>, <내부IP>, 127.0.0.1"}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"API_KEY=*** 그리고 password: \"***\" 와 token=${TOKEN} 과 inputTokens=123456789"}]}}
+{"access_token":"***","token":"short","userId":"***","accountUuid":"***","nested":{"email":"***","api_key":"1234567"}}
+not json <내부IP> password=***
+{"text":"*** https://***@host.example/path *** ***"}
+   
+{"text":"*** 뒤 글"}
+{"num":1,"big":12345678901234567000,"exp":1e+21,"small":1e-7,"f":0.1,"neg":0,"int":42,"e2":1.5e+300,"m":123456789012345680000}
+{"2":"two","10":"ten","b":1,"a":3,"01":"lead"}
+{"emoji":"😀 password: '***' 키 secret=***","ctrl":"\u0001\u001f","ls":"  ","nbsp":"password: ***"}
+{"dup":2}
+{"plane":"***","jwt":"***","aws":"***"}
+{"nan": NaN}
+{"lone":"\ud800 x","pair":"😀"}
+[1,"<이메일>",{"x":"<내부IP>"}]
+"plain string <내부IP>"
+{"broken": 
+{"user_id":"***","account_id":"***","count":7,"email":true}
