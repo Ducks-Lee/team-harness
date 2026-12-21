@@ -108,7 +108,7 @@ def test_machine_problems_flag_missing_sections_and_too_many_criteria():
     probs = d.machine_problems(bad)
     assert "'목표' 칸이 없거나 비었다" in probs and "'검토자' 칸이 없거나 비었다" in probs
     assert "완료 기준이 4줄이다(3줄 이하로 쓴다)" in probs
-    assert any("수가 다르다" in p for p in probs)
+    assert any("수가 다릅니다" in p for p in probs)
 
 
 def test_changed_tasks_uses_description_hash_and_skips_records():

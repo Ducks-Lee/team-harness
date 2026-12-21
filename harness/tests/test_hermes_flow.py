@@ -40,13 +40,13 @@ def test_sections_from_headings_and_bold_titles():
 
 
 def test_template_problems():
-    assert "완료 기준이 비었다" in d.template_problems(d.parse_sections("<p>설명</p>"))
+    assert "완료 기준이 비었습니다" in d.template_problems(d.parse_sections("<p>설명</p>"))
     no_scope = GOOD.split("<h2>손댈 범위")[0]
     assert d.template_problems(d.parse_sections(no_scope)) == []  # 고칠 폴더는 선택 칸
     mismatch = GOOD.replace("<ol><li>curl 결과</li></ol>", "<ol><li>a</li><li>b</li></ol>")
-    assert "수가 다르다" in d.template_problems(d.parse_sections(mismatch))[0]
+    assert "수가 다릅니다" in d.template_problems(d.parse_sections(mismatch))[0]
     no_check = GOOD.replace("<h2>확인 방법</h2><ol><li>curl 결과</li></ol>", "")
-    assert d.template_problems(d.parse_sections(no_check)) == ["확인 방법이 비었다"]
+    assert d.template_problems(d.parse_sections(no_check)) == ["확인 방법이 비었습니다"]
 
 
 # ---- 후보 ----
@@ -62,7 +62,7 @@ def test_pick_candidates_filters_sorts_and_holds():
     tasks = [task(1, priority="low"), task(2, priority="urgent"), task(3, target_date="2026-12-23"),
              task(4, assignees=("other",)), task(5, labels=()), task(6, state_id="started"),
              task(7, description_html="<p>틀 없음</p>"), task(8, priority="high")]
-    ready, held = d.pick_candidates(tasks, "me", "agent", {"todo"}, {"id8": ["선행 태스크가 끝나지 않았다: T-99"]})
+    ready, held = d.pick_candidates(tasks, "me", "agent", {"todo"}, {"id8": ["선행 태스크가 끝나지 않았습니다: T-99"]})
     assert [t.ref for t in ready] == ["T-2", "T-3", "T-1"]
     assert {t.ref for t, _ in held} == {"T-7", "T-8"}
 
@@ -71,7 +71,7 @@ def test_prereq_reasons_open_and_unlinked():
     t = task(1, description_html=GOOD + "<h2>선행 태스크</h2><p>T-5, T-6</p>")
     assert d.prereq_reasons(t, [], {"T-5", "T-6"}) == []
     reasons = d.prereq_reasons(t, ["T-5"], {"T-5"})
-    assert "끝나지 않았다: T-5" in reasons[0] and "관계로 연결해야 한다: T-6" in reasons[1]
+    assert "끝나지 않았습니다: T-5" in reasons[0] and "관계로 연결해야 합니다: T-6" in reasons[1]
     assert d.prereq_reasons(task(2, description_html=GOOD + "<h2>선행 태스크</h2><p>없음</p>"), [], set()) == []
 
 
@@ -84,9 +84,9 @@ def test_candidate_lines_limit_scope_and_empty():
     blank = task(9, description_html=GOOD.split("<h2>손댈 범위")[0])
     assert "고칠 폴더 web, libs(역할 폴더)" in d.candidate_lines([blank], [], ("web", "libs"))[4]
     assert d.candidate_lines([], []) == []
-    held = d.candidate_lines([], [(task(8), ["확인 방법이 비었다", "선행 태스크가 끝나지 않았다: T-3"])])
-    assert held[-3:] == ["- **T-8** 태스크8", "  - 확인 방법이 비었다", "  - 선행 태스크가 끝나지 않았다: T-3"]
-    assert "보류 1건" in held[-4] and "후보가 없다" in held[2]
+    held = d.candidate_lines([], [(task(8), ["확인 방법이 비었습니다", "선행 태스크가 끝나지 않았습니다: T-3"])])
+    assert held[-3:] == ["- **T-8** 태스크8", "  - 확인 방법이 비었습니다", "  - 선행 태스크가 끝나지 않았습니다: T-3"]
+    assert "보류 1건" in held[-4] and "후보가 없습니다" in held[2]
 
 
 def test_scope_field_new_name_and_blank():
@@ -136,14 +136,14 @@ def test_auto_states():
 
 def test_start_blocker_limit_and_overlap():
     running = [d.Running("A", ("web/recommendation_api",))]
-    assert "겹친다" in d.start_blocker(running, ("web/recommendation_api/main.py",))
+    assert "겹칩니다" in d.start_blocker(running, ("web/recommendation_api/main.py",))
     assert d.start_blocker(running, ("ml/",)) is None
     assert d.scopes_overlap(("web",), ("web/store",)) and not d.scopes_overlap(("web",), ("web2",))
     full = [d.Running(x, (x,)) for x in "abc"]
     assert "상한" in d.start_blocker(full, ("z",))
     waiting = [d.Running(x, (x,), "pr") for x in "abc"] + [d.Running("h", ("ml",), "human")]
     assert d.start_blocker(waiting, ("z",)) is None  # PR 대기·사람 필요는 칸을 비운다
-    assert "겹친다" in d.start_blocker(waiting, ("ml/x",))  # 폴더는 계속 차지한다
+    assert "겹칩니다" in d.start_blocker(waiting, ("ml/x",))  # 폴더는 계속 차지한다
 
 
 def test_pick_auto_skips_overlapping_beyond_five():
@@ -161,7 +161,7 @@ def test_approval_problems_and_pr_body():
     assert len(d.approval_problems("review", False, False, "abc", "def")) == 3
     assert "검수를 기다리는" in d.approval_problems("coding", True, True, "a", "a")[0]
     assert d.approver_problem("1", "1") is None and "담당자만" in d.approver_problem("9", "1")
-    assert "알 수 없다" in d.approver_problem("", "1") and "서로 다르다" in d.approver_problem("1", "1", "9")
+    assert "알 수 없습니다" in d.approver_problem("", "1") and "서로 다릅니다" in d.approver_problem("1", "1", "9")
     assert d.branch_name("MLO01T5R-12") == "agent/mlo01t5r-12" and d.branch_name("X-1", 2) == "agent/x-1-2"
     body = d.pr_body(task(1), "오재석", NOW, "[통과] 모든 검사를 통과했다.", "1. 충족", "abcdef1234567890")
     assert "승인한 담당자: 오재석" in body and "승인한 커밋: abcdef123456" in body and "2026-12-22 10:00" in body and "1. API가 200" in body
@@ -332,7 +332,7 @@ def test_flow_candidates_then_start_by_number():
     assert "1. **T-2** 태스크2" in lines and store.data["last_candidates"] == ["T-2", "T-1"]
     assert "담당자만" in flow.handle("1 시작", "2")[0] and not git.calls
     out = flow.handle("1 시작", "1")
-    assert "시작했다" in out[0] and ("worktree", "agent/t-2", "dev") in git.calls
+    assert "시작했습니다" in out[0] and ("worktree", "agent/t-2", "dev") in git.calls
     assert ("state", "id2", "started") in plane.calls and store.data["running"]["T-2"]["phase"] == "coding"
 
 
@@ -341,7 +341,7 @@ def test_flow_start_refuses_overlap_and_blockers():
         "web/recommendation_api/main.py", "ml/a.py"))])
     plane.blockers["id3"] = ["id1"]
     flow.start(("T-1",))
-    assert "겹친다" in flow.start(("T-2",))[0]
+    assert "겹칩니다" in flow.start(("T-2",))[0]
     assert "선행 태스크" in flow.start(("T-3",))[0]
     assert "이미" in flow.start(("T-1",))[0]
 
@@ -357,13 +357,13 @@ def test_flow_ready_then_owner_approves_pushes_reviewed_commit_and_closes_after_
     assert plane.tasks["T-1"].labels == ("agent",)  # 승인 관련 라벨을 쓰지 않는다
     assert "담당자만" in flow.handle("T-1 승인", "2")[0] and not any(c[0] == "push" for c in git.calls)
     out = flow.handle("T-1 승인", "1")
-    assert "PR을 만들었다" in out[0] and ("push", "agent/t-1", "sha1", False) in git.calls
+    assert "PR을 만들었습니다" in out[0] and ("push", "agent/t-1", "sha1", False) in git.calls
     assert "승인한 담당자: 나" in next(c for c in git.calls if c[0] == "pr")[3]
     assert any(c[0] == "comment" and "커밋 sha1" in c[2] for c in plane.calls)
     assert flow.sync() == []
     git.merged = "MERGED"
     out = flow.sync()
-    assert "완료로 옮겼다" in out[0] and ("state", "id1", "done") in plane.calls and "T-1" not in store.data["running"]
+    assert "완료로 옮겼습니다" in out[0] and ("state", "id1", "done") in plane.calls and "T-1" not in store.data["running"]
 
 
 def test_flow_approve_refuses_dirty_worktree_and_unreviewed():
@@ -372,7 +372,7 @@ def test_flow_approve_refuses_dirty_worktree_and_unreviewed():
     assert "검수를 기다리는" in flow.approve("T-1", "1")[0]
     flow.ready("T-1", "s")
     git.clean = False
-    assert "push하지 않았다" in flow.approve("T-1", "1")[0] and not any(c[0] == "push" for c in git.calls)
+    assert "push하지 않았습니다" in flow.approve("T-1", "1")[0] and not any(c[0] == "push" for c in git.calls)
 
 
 def test_flow_commit_after_review_blocks_approval():
@@ -381,7 +381,7 @@ def test_flow_commit_after_review_blocks_approval():
     flow.ready("T-1", "s")
     git.sha = "sha2"  # 검수 요청 뒤 새 커밋
     out = flow.approve("T-1", "1")
-    assert "다르다" in out[0] and not any(c[0] == "push" for c in git.calls)
+    assert "다릅니다" in out[0] and not any(c[0] == "push" for c in git.calls)
     assert store.data["running"]["T-1"]["phase"] == "coding"
     flow.ready("T-1", "s2")
     assert store.data["running"]["T-1"]["reviewed_sha"] == "sha2"
@@ -393,7 +393,7 @@ def test_flow_request_changes_then_reapprove_reuses_pr_and_updates_body():
     flow.ready("T-1", "s")
     flow.approve("T-1", "1")
     out = flow.handle("T-1 수정 요청 이름을 바꾼다", "1")
-    assert "수정 요청을 받았다" in out[0] and store.data["running"]["T-1"]["phase"] == "coding"
+    assert "수정 요청을 받았습니다" in out[0] and store.data["running"]["T-1"]["phase"] == "coding"
     assert any(c[0] == "comment" and "이름을 바꾼다" in c[2] for c in plane.calls)
     git.sha, git.existing_pr = "sha2", "https://github.com/o/r/pull/9"
     flow.ready("T-1", "s2")
@@ -410,7 +410,7 @@ def test_flow_merge_keeps_local_only_work_and_failed_removal():
         flow.approve(ref, "1")
     git.merged, git.leftover = "MERGED", ["커밋하지 않은 변경"]
     out = flow.sync()
-    assert "지우지 않았다" in out[0]
+    assert "지우지 않았습니다" in out[0]
     assert {k["ref"] for k in store.data["kept"]} == {"T-1", "T-2"}
 
 
@@ -418,7 +418,7 @@ def test_flow_quality_task_passes_mode_to_precheck_and_push():
     quality = GOOD + "<h2>변경 종류</h2><p>품질 변경</p>"
     flow, _plane, git, _store = make_flow([task(1, description_html=quality)])
     flow.start(("T-1",))
-    assert "보고서가 필요하다" in flow.ready("T-1", "s")[0]
+    assert "보고서가 필요합니다" in flow.ready("T-1", "s")[0]
     flow.ready("T-1", "s", "# ML 품질 변경 보고서\n- 정밀도 0.31 → 0.33")
     flow.approve("T-1", "1")
     assert ("precheck", "dev", True) in git.calls and ("push", "agent/t-1", "sha1", True) in git.calls
@@ -432,7 +432,7 @@ def test_flow_start_records_task_scope_and_blank_uses_roles():
     flow.start(("T-1",))
     assert ("scope", "agent/t-1", ("data-pipeline/data06",)) in git.calls
     out = flow.start(("T-2",))
-    assert "시작했다" in out[0] and "고칠 폴더: web, libs" in out[0] and ("scope", "agent/t-2", ()) in git.calls
+    assert "시작했습니다" in out[0] and "고칠 폴더: web, libs" in out[0] and ("scope", "agent/t-2", ()) in git.calls
 
 
 def test_flow_start_many_keeps_earlier_result_when_later_fails():
@@ -445,7 +445,7 @@ def test_flow_start_many_keeps_earlier_result_when_later_fails():
         return real(ref)
     plane.item = broken
     out = flow.start(("T-1", "T-2"))
-    assert "시작했다" in out[0] and "시작 중 오류" in out[1] and store.data["running"]["T-1"]["phase"] == "coding"
+    assert "시작했습니다" in out[0] and "시작 중 오류" in out[1] and store.data["running"]["T-1"]["phase"] == "coding"
 
 
 def test_flow_start_resumes_after_plane_failure():
@@ -462,7 +462,7 @@ def test_flow_start_resumes_after_plane_failure():
     assert "시작 중 오류" in flow.start(("T-1",))[0]
     assert store.data["running"]["T-1"]["phase"] == "starting"
     out = flow.start(("T-1",))
-    assert "시작했다" in out[0] and store.data["running"]["T-1"]["phase"] == "coding"
+    assert "시작했습니다" in out[0] and store.data["running"]["T-1"]["phase"] == "coding"
     assert sum(1 for c in git.calls if c[0] == "worktree") == 1
 
 
@@ -471,7 +471,7 @@ def test_flow_restart_keeps_old_work_and_uses_numbered_branch():
     flow.start(("T-1",))
     flow.need_human("T-1", "테스트가 틀렸다")
     out = flow.restart("T-1", "1")
-    assert "시작했다" in out[0] and "남겼다" in out[1]
+    assert "시작했습니다" in out[0] and "남겼습니다" in out[1]
     assert store.data["running"]["T-1"]["branch"] == "agent/t-1-2" and store.data["kept"][0]["branch"] == "agent/t-1"
 
 
@@ -489,14 +489,14 @@ def test_flow_auto_start_rechecks_switch():
     flow, _plane, _git, _store = make_flow([task(1)])
     assert "꺼져 있어" in flow.auto_start("T-1")[0]
     flow.handle("자동 켜기", "1")
-    assert "시작했다" in flow.auto_start("T-1")[0]
+    assert "시작했습니다" in flow.auto_start("T-1")[0]
 
 
 def test_flow_holds_task_with_unlinked_prereq():
     flow, _plane, _git, _store = make_flow([task(1, description_html=GOOD + "<h2>선행 태스크</h2><p>T-7</p>")])
     lines = flow.candidates()
-    assert any("관계로 연결해야 한다" in ln for ln in lines)
-    assert "관계로 연결해야 한다" in flow.start(("T-1",))[0]
+    assert any("관계로 연결해야 합니다" in ln for ln in lines)
+    assert "관계로 연결해야 합니다" in flow.start(("T-1",))[0]
 
 
 def test_flow_auto_on_and_pick():
@@ -520,19 +520,19 @@ def test_flow_reservation_race_keeps_earliest():
         return real_create(name, html, labels, state_id)
     plane.create = racing_create
     out = flow.reserve("cluster", 0.5, "부하 시험")
-    assert "예약하지 않았다" in out[0] and "you" in out[0]
+    assert "예약하지 않았습니다" in out[0] and "you" in out[0]
 
 
 def test_flow_reservation_heartbeat_and_status():
     flow, plane, _git, _store = make_flow([task(1)])
-    assert "예약했다" in flow.reserve("cluster", 0.5, "부하 시험")[0]
-    assert "예약하지 않았다" in flow.reserve("cluster", 1, "다른 시험")[0]
+    assert "예약했습니다" in flow.reserve("cluster", 0.5, "부하 시험")[0]
+    assert "예약하지 않았습니다" in flow.reserve("cluster", 1, "다른 시험")[0]
     flow.heartbeat()
     flow.heartbeat()
     assert sum(1 for c in plane.calls if c[0] == "create") == 2  # 예약 1, 생존 신호 1(두 번째는 갱신)
     status = "\n".join(flow.status())
     assert "나: Hermes 켜짐" in status and "너: Hermes 꺼짐" in status and "클러스터" in status
-    assert "풀었다" in flow.release("cluster")[0]
+    assert "풀었습니다" in flow.release("cluster")[0]
 
 
 # ---- 설정과 설치 계획 ----
@@ -599,7 +599,7 @@ def test_flow_ready_refuses_second_review_and_commit_during_precheck():
         git2.sha = "sha9"  # 검사 중에 새 커밋
         return real(path, base, quality_change)
     git2.precheck = moving
-    assert "바뀌었다" in flow2.ready("T-1", "s")[0]
+    assert "바뀌었습니다" in flow2.ready("T-1", "s")[0]
 
 
 def test_flow_tracks_open_pr_during_revision_and_restart_refuses_open_pr():
@@ -612,7 +612,7 @@ def test_flow_tracks_open_pr_during_revision_and_restart_refuses_open_pr():
     assert "열린 PR" in flow.restart("T-1", "1")[0]
     git.merged = "MERGED"
     out = flow.sync()
-    assert "완료로 옮겼다" in out[0] and "T-1" not in store.data["running"]
+    assert "완료로 옮겼습니다" in out[0] and "T-1" not in store.data["running"]
 
 
 def test_flow_human_task_released_when_finished_in_plane():
@@ -622,7 +622,7 @@ def test_flow_human_task_released_when_finished_in_plane():
     assert flow.sync() == []
     plane.set_state("id1", "done")
     out = flow.sync()
-    assert "점유를 풀었다" in out[0] and "T-1" not in store.data["running"] and store.data["kept"][0]["ref"] == "T-1"
+    assert "점유를 풀었습니다" in out[0] and "T-1" not in store.data["running"] and store.data["kept"][0]["ref"] == "T-1"
 
 
 def test_flow_auto_start_rechecks_under_lock_and_task_status():
@@ -639,7 +639,7 @@ def test_flow_auto_start_rechecks_under_lock_and_task_status():
     flow.start(("T-1",))
     flow.ready("T-1", "s")
     assert "담당자 검수 대기" in flow.task_status("T-1")[0] and "sha1" in flow.task_status("T-1")[0]
-    assert "처리 중인 태스크가 아니다" in flow.task_status("T-9")[0]
+    assert "처리 중인 태스크가 아닙니다" in flow.task_status("T-9")[0]
 
 
 def test_flow_heartbeat_records_phases_and_rules_commit():
@@ -676,7 +676,7 @@ def test_flow_human_task_with_reopened_merged_pr_closes():
     assert store.data["running"]["T-1"]["phase"] == "human"
     git.merged = "MERGED"
     out = flow.sync()
-    assert "완료로 옮겼다" in out[0] and "T-1" not in store.data["running"]
+    assert "완료로 옮겼습니다" in out[0] and "T-1" not in store.data["running"]
 
 
 def test_pull_harness_command_pulls_this_harness_repo_without_task_settings(monkeypatch):
@@ -737,7 +737,7 @@ def test_flow_in_progress_task_can_be_started_by_hand_but_not_automatically():
     flow.handle("자동 켜기 2시간", "1")
     assert flow.auto_pick() == []  # 사람이 하고 있을 수 있어 자동으로는 고르지 않는다
     assert "이미 시작했거나" in flow.auto_start("T-1")[0]
-    assert "시작했다" in flow.handle("1 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls
+    assert "시작했습니다" in flow.handle("1 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls
     assert not any("T-1" in ln for ln in flow.candidates())  # 이 PC에서 처리 중이면 후보에서 빠진다
     assert "이미 이 PC에서" in flow.start(("T-1",))[0]
 
@@ -745,7 +745,7 @@ def test_flow_in_progress_task_can_be_started_by_hand_but_not_automatically():
 def test_flow_finished_task_still_refused():
     flow, _plane, _git, _store = make_flow([task(1, state_id="done")])
     assert flow.candidates() == []
-    assert "이미 끝난 태스크다" in flow.start(("T-1",))[0]
+    assert "이미 끝난 태스크입니다" in flow.start(("T-1",))[0]
 
 
 def test_candidates_show_task_code_and_start_by_code():
@@ -754,8 +754,8 @@ def test_candidates_show_task_code_and_start_by_code():
     assert any(ln.endswith("**6주-PM-01** [문서] 구성도 제출") for ln in lines)
     assert any("**T-2** [시험] 코드 없음" in ln for ln in lines)  # 코드가 없으면 Plane 번호
     assert d.parse_command("6주-PM-01, T-2 시작").refs == ("6주-PM-01", "T-2")
-    assert "후보 목록에 7주-PM-09가 없다" in flow.handle("7주-PM-09 시작", "1")[0]
-    assert "시작했다" in flow.handle("6주-PM-01 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls
+    assert "후보 목록에 7주-PM-09가 없습니다" in flow.handle("7주-PM-09 시작", "1")[0]
+    assert "시작했습니다" in flow.handle("6주-PM-01 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls
 
 
 def test_install_env_raises_command_timeout():
@@ -775,5 +775,5 @@ def test_locale_overlay_keys_exist_in_hermes_shape():
 def test_flow_messages_are_one_item_with_short_lines():
     flow, _plane, _git, _store = make_flow([task(1)])
     out = flow.handle("1 시작", "1") if flow.candidates() else []
-    assert len(out) == 1 and out[0].splitlines()[0].endswith("시작했다**")
+    assert len(out) == 1 and out[0].splitlines()[0].endswith("시작했습니다**")
     assert all(len(ln) < 120 for ln in out[0].splitlines())

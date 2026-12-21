@@ -44,7 +44,7 @@ class Flow:
             self._labels = self.plane.labels()
         name = self.s.team.labels[key]
         if name not in self._labels:
-            raise RuntimeError(f"Plane에 '{name}' 라벨이 없다. PM에게 만들어 달라고 한다")
+            raise RuntimeError(f"Plane에 '{name}' 라벨이 없습니다. PM에게 만들어 달라고 해 주세요")
         return self._labels[name]
 
     def states(self) -> list[dict]:
@@ -57,7 +57,7 @@ class Flow:
         for st in self.states():
             if st["name"] == name:
                 return st["id"]
-        raise RuntimeError(f"Plane에 '{name}' 상태가 없다")
+        raise RuntimeError(f"Plane에 '{name}' 상태가 없습니다")
 
     def state_ids(self, groups: set[str]) -> set[str]:
         return {st["id"] for st in self.states() if st.get("group") in groups}
@@ -86,7 +86,7 @@ class Flow:
     def _candidates(self):
         cycle = d.current_cycle(self.plane.cycles(), self.now())
         if cycle is None:
-            return [], [], "지금 진행 중인 스프린트를 찾지 못했다"
+            return [], [], "지금 진행 중인 스프린트를 찾지 못했습니다"
         tasks = self.plane.cycle_items(cycle["id"])
         me, agent = self.s.member.plane_user_id, self.label("agent")
         problems = {t.id: self.prereq_problems(t) for t in tasks if me in t.assignees and agent in t.labels}
@@ -112,7 +112,7 @@ class Flow:
         if cmd.kind in ("start", "auto_on", "auto_off"):
             problem = d.approver_problem(actor_id, self.s.member.discord_id, session_actor_id)
             if problem:
-                return [f"명령을 받지 않았다: {problem}"]
+                return [f"명령을 받지 않았습니다: {problem}"]
         if cmd.kind == "start":
             return self.start(cmd.refs)
         if cmd.kind == "approve":
@@ -124,7 +124,7 @@ class Flow:
             with self.store.editing() as data:
                 data["auto"] = state
             return [d.describe_auto(state)]
-        return [("알아듣지 못한 명령이다. 예: \"1 시작\", \"MLO01T5R-12 시작\", \"MLO01T5R-12 승인\", "
+        return [("알아듣지 못한 명령입니다. 예: \"1 시작\", \"MLO01T5R-12 시작\", \"MLO01T5R-12 승인\", "
                  "\"MLO01T5R-12 수정 요청 <내용>\", \"자동 켜기 2시간\", \"자동 끄기\"")]
 
     def start(self, refs: tuple[str, ...]) -> list[str]:
@@ -135,13 +135,13 @@ class Flow:
             try:
                 lines += self._start_one(ref)
             except Exception as e:  # noqa: BLE001 - 한 태스크의 실패가 앞 태스크 안내를 지우지 않게 한다
-                lines.append(f"[{ref}] 시작 중 오류: {e}. 같은 명령을 다시 보내면 이어서 한다")
+                lines.append(f"[{ref}] 시작 중 오류: {e}. 같은 명령을 다시 보내면 이어서 합니다")
         return lines
 
     def auto_start(self, ref: str) -> list[str]:
         """자동 시작 경로. 시작 직전에 자동 시작이 아직 켜져 있는지 다시 본다."""
         if not d.auto_active(self.store.read()["auto"], self.now()):
-            return [f"[{ref}] 자동 시작이 꺼져 있어 시작하지 않았다"]
+            return [f"[{ref}] 자동 시작이 꺼져 있어 시작하지 않았습니다"]
         return self._start_one(ref, auto=True)
 
     def _start_one(self, ref: str, attempt: int = 1, auto: bool = False) -> list[str]:
@@ -149,27 +149,27 @@ class Flow:
         if existing and existing.get("phase") == "starting":
             return self._finish_start(ref)
         if existing:
-            return [f"[{ref}] 이미 이 PC에서 처리 중이다. 작업 폴더: {existing['path']}"]
+            return [f"[{ref}] 이미 이 PC에서 처리 중입니다. 작업 폴더: {existing['path']}"]
         task = self.plane.item(ref)
         sections = d.parse_sections(task.description_html)
         scope = self.scope(task)
         reasons = []
         if self.s.member.plane_user_id not in task.assignees:
-            reasons.append("나에게 배정된 태스크가 아니다")
+            reasons.append("나에게 배정된 태스크가 아닙니다")
         if self.label("agent") not in task.labels:
-            reasons.append("'에이전트 처리' 라벨이 없다")
+            reasons.append("'에이전트 처리' 라벨이 없습니다")
         allowed = STARTABLE_GROUPS if auto else MANUAL_GROUPS
         if attempt == 1 and task.state_id not in self.state_ids(allowed):
-            reasons.append("이미 끝난 태스크다" if not auto else "이미 시작했거나 끝난 태스크다")
+            reasons.append("이미 끝난 태스크입니다" if not auto else "이미 시작했거나 끝난 태스크입니다")
         reasons += d.template_problems(sections) + self.prereq_problems(task)
         with self.store.editing() as data:
             if auto and not d.auto_active(data["auto"], self.now()):  # Plane을 읽는 동안 꺼졌을 수 있다
-                return [f"[{ref}] 자동 시작이 꺼져 있어 시작하지 않았다"]
+                return [f"[{ref}] 자동 시작이 꺼져 있어 시작하지 않았습니다"]
             blocker = d.start_blocker(self.running(data), scope)
             if blocker:
                 reasons.append(blocker)
             if reasons:
-                return [f"[{ref}] 시작하지 않았다: " + "; ".join(reasons)]
+                return [f"[{ref}] 시작하지 않았습니다: " + "; ".join(reasons)]
             branch = d.branch_name(ref, attempt)
             path = self.s.worktree_root / branch.split("/", 1)[1]
             self.git.new_worktree(self.s.team_repo, path, branch, self.s.team.base_branch)
@@ -186,30 +186,30 @@ class Flow:
         run = self.store.read()["running"][ref]
         if run.get("attempt", 1) == 1:
             self.plane.set_state(run["id"], self.state_id("started"))
-            self.plane.comment(run["id"], f"Hermes가 작업을 시작했다. 작업 브랜치: {run['branch']}")
+            self.plane.comment(run["id"], f"Hermes가 작업을 시작했습니다. 작업 브랜치: {run['branch']}")
         else:
-            self.plane.comment(run["id"], f"테스트부터 다시 시작했다. 새 작업 브랜치: {run['branch']}")
+            self.plane.comment(run["id"], f"테스트부터 다시 시작했습니다. 새 작업 브랜치: {run['branch']}")
         with self.store.editing() as data:
             data["running"][ref]["phase"] = "coding"
         scope = ", ".join(run["scope"]) or "없음"
-        return ["\n".join([f"▶️ **[{ref}] 시작했다**", f"- 고칠 폴더: {scope}", f"- 브랜치: `{run['branch']}`",
+        return ["\n".join([f"▶️ **[{ref}] 시작했습니다**", f"- 고칠 폴더: {scope}", f"- 브랜치: `{run['branch']}`",
                            f"- 작업 폴더: `{run['path']}`"])]
 
     def restart(self, ref: str, actor_id: str = "", session_actor_id: str = "") -> list[str]:
         """테스트가 틀렸다는 지적: 이전 작업 폴더와 브랜치는 그대로 두고 새 브랜치에서 테스트부터 다시 한다."""
         problem = d.approver_problem(actor_id, self.s.member.discord_id, session_actor_id)
         if problem:
-            return [f"[{ref}] 다시 시작하지 않았다: {problem}"]
+            return [f"[{ref}] 다시 시작하지 않았습니다: {problem}"]
         with self.store.editing() as data:
             old = data["running"].get(ref)
             if not old:
-                return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아니다"]
+                return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아닙니다"]
             if old.get("pr_url"):
                 state = self.git.pr_state(self.s.team_repo, old["pr_url"])[0]
                 if state is None:
-                    return [f"[{ref}] PR 상태를 읽지 못해 다시 시작하지 않았다. 잠시 뒤 다시 보낸다: {old['pr_url']}"]
+                    return [f"[{ref}] PR 상태를 읽지 못해 다시 시작하지 않았습니다. 잠시 뒤 다시 보내 주세요: {old['pr_url']}"]
                 if state == "OPEN":
-                    return [f"[{ref}] 열린 PR이 있다. PR을 닫은 뒤 다시 시작한다: {old['pr_url']}"]
+                    return [f"[{ref}] 열린 PR이 있습니다. PR을 닫은 뒤 다시 시작해 주세요: {old['pr_url']}"]
             data.setdefault("kept", []).append({**old, "ref": ref, "kept_at": self.now().isoformat()})
             del data["running"][ref]
         attempt = old.get("attempt", 1) + 1
@@ -224,7 +224,7 @@ class Flow:
         if ref not in self.store.read()["running"]:
             self._undo_restart(ref, old)  # 새 브랜치를 만들지 않았으면 이전 작업을 되돌려 놓는다
             return lines
-        return [*lines, f"이전 작업은 지우지 않고 남겼다. 작업 폴더: {old['path']} 브랜치: {old['branch']}"]
+        return [*lines, f"이전 작업은 지우지 않고 남겼습니다. 작업 폴더: {old['path']} 브랜치: {old['branch']}"]
 
     def _undo_restart(self, ref: str, old: dict) -> None:
         with self.store.editing() as data:
@@ -236,33 +236,33 @@ class Flow:
     def ready(self, ref: str, summary: str, report: str = "") -> list[str]:
         run = self.store.read()["running"].get(ref)
         if not run:
-            return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아니다"]
+            return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아닙니다"]
         if run.get("phase") == "review":
-            return [(f"[{ref}] 이미 담당자 승인을 기다리는 검수가 있다(커밋 {run.get('reviewed_sha', '')[:12]}). "
-                    "담당자의 승인이나 수정 요청을 받은 뒤 다시 요청한다")]
+            return [(f"[{ref}] 이미 담당자 승인을 기다리는 검수가 있습니다(커밋 {run.get('reviewed_sha', '')[:12]}). "
+                    "담당자의 승인이나 수정 요청을 받은 뒤 다시 요청해 주세요")]
         if run.get("quality") and not d.has_quality_report(report):
-            return [(f"[{ref}] 추천 품질을 바꾸는 태스크라 ML 품질 변경 보고서가 필요하다. "
-                    "`python <하네스>/harness/ml_quality/check.py report` 출력을 파일로 저장해 --report-file로 넘긴다")]
+            return [(f"[{ref}] 추천 품질을 바꾸는 태스크라 ML 품질 변경 보고서가 필요합니다. "
+                    "`python <하네스>/harness/ml_quality/check.py report` 출력을 파일로 저장해 --report-file로 넘겨 주세요")]
         path = Path(run["path"])
         if not self.git.is_clean(path):
-            return [f"[{ref}] 작업 폴더에 커밋하지 않은 변경이 있다. 커밋한 뒤 다시 요청한다"]
+            return [f"[{ref}] 작업 폴더에 커밋하지 않은 변경이 있습니다. 커밋한 뒤 다시 요청해 주세요"]
         if not self.git.has_commits(path, self.s.team.base_branch):
-            return [f"[{ref}] 기준 브랜치보다 앞선 커밋이 없다"]
+            return [f"[{ref}] 기준 브랜치보다 앞선 커밋이 없습니다"]
         sha = self.git.head(path)  # 검사한 커밋을 먼저 잡는다
         ok, last = self.git.precheck(path, self.s.team.base_branch, run.get("quality", False))
         if not ok:
-            return [f"[{ref}] 미리 검사를 통과하지 못해 승인을 요청하지 않았다: {last}"]
+            return [f"[{ref}] 미리 검사를 통과하지 못해 승인을 요청하지 않았습니다: {last}"]
         if self.git.head(path) != sha or not self.git.is_clean(path):
-            return [f"[{ref}] 미리 검사 중에 작업 폴더가 바뀌었다. 검사를 다시 돌린 뒤 요청한다"]
+            return [f"[{ref}] 미리 검사 중에 작업 폴더가 바뀌었습니다. 검사를 다시 돌린 뒤 요청해 주세요"]
         task = self.plane.item(ref)
-        self.plane.comment(task.id, f"담당자 검수를 기다린다. 검수할 커밋: {sha[:12]}\n"
-                                    "이 커밋 뒤에 커밋이 생기면 승인할 수 없고 검수를 다시 요청한다.\n"
+        self.plane.comment(task.id, f"담당자 검수를 기다립니다. 검수할 커밋: {sha[:12]}\n"
+                                    "이 커밋 뒤에 커밋이 생기면 승인할 수 없고 검수를 다시 요청해야 합니다.\n"
                                     f"미리 검사: {last}\n{summary}")
         with self.store.editing() as data:
             if ref in data["running"]:
                 data["running"][ref].update(phase="review", summary=summary, check_line=last, reviewed_sha=sha,
                                             report=report)
-        return ["\n".join([f"🔍 **[{ref}] 검수를 요청했다**", f"- 브랜치: `{run['branch']}`", f"- 커밋: `{sha[:12]}`",
+        return ["\n".join([f"🔍 **[{ref}] 검수를 요청했습니다**", f"- 브랜치: `{run['branch']}`", f"- 커밋: `{sha[:12]}`",
                            f"- 미리 검사: {last}"]),
                 "\n".join([f"승인: [승인] 버튼 또는 `{ref} 승인`",
                            f"고칠 점: [수정 요청] 버튼 또는 `{ref} 수정 요청 <내용>`"])]
@@ -272,7 +272,7 @@ class Flow:
         problem = d.approver_problem(actor_id, self.s.member.discord_id, session_actor_id)
         run = self.store.read()["running"].get(ref)
         if problem or not run:
-            return [f"[{ref}] 승인하지 않았다: {problem or '이 PC에서 처리 중인 태스크가 아니다'}"]
+            return [f"[{ref}] 승인하지 않았습니다: {problem or '이 PC에서 처리 중인 태스크가 아닙니다'}"]
         path = Path(run["path"])
         clean = self.git.is_clean(path)
         head = self.git.head(path)
@@ -285,7 +285,7 @@ class Flow:
                 with self.store.editing() as data:
                     if ref in data["running"]:
                         data["running"][ref]["phase"] = "coding"
-            return [f"[{ref}] 승인했지만 push하지 않았다: " + "; ".join(problems)]
+            return [f"[{ref}] 승인했지만 push하지 않았습니다: " + "; ".join(problems)]
         task = self.plane.item(ref)
         at = self.now()
         self.git.push(path, run["branch"], head, run.get("quality", False))
@@ -294,36 +294,36 @@ class Flow:
         url = self.git.find_pr(path, run["branch"], self.s.team.base_branch)
         if url:
             self.git.update_pr_body(path, url, body)
-            what = f"기존 PR에 새 커밋을 push하고 PR 본문을 이번 승인으로 고쳤다: {url}"
+            what = f"기존 PR에 새 커밋을 push하고 PR 본문을 이번 승인으로 고쳤습니다: {url}"
         else:
             url = self.git.create_pr(path, self.s.team.base_branch, run["branch"], f"{ref} {task.name}", body)
-            what = f"push하고 PR을 만들었다: {url}"
+            what = f"push하고 PR을 만들었습니다: {url}"
         with self.store.editing() as data:  # Plane 댓글이 실패해도 병합 확인은 이어지게 먼저 저장한다
             if ref in data["running"]:
                 data["running"][ref].update(phase="pr", pr_url=url, pushed_sha=head,
                                             approved_by=self.s.member.name, approved_at=at.isoformat())
-        note = f"{self.s.member.name}이(가) {at:%Y-%m-%d %H:%M}에 커밋 {head[:12]}을 승인했다. {what}"
+        note = f"{self.s.member.name}이(가) {at:%Y-%m-%d %H:%M}에 커밋 {head[:12]}을 승인했습니다. {what}"
         self.plane.comment(task.id, note)
-        return ["\n".join([f"✅ **[{ref}] 승인했다**", f"- 승인: {self.s.member.name}, {at:%m-%d %H:%M}, 커밋 `{head[:12]}`",
+        return ["\n".join([f"✅ **[{ref}] 승인했습니다**", f"- 승인: {self.s.member.name}, {at:%m-%d %H:%M}, 커밋 `{head[:12]}`",
                            f"- {what.rsplit(': ', 1)[0]}", f"- PR: {url}"])]
 
     def request_changes(self, ref: str, note: str, actor_id: str, session_actor_id: str = "") -> list[str]:
         problem = d.approver_problem(actor_id, self.s.member.discord_id, session_actor_id)
         run = self.store.read()["running"].get(ref)
         if problem or not run:
-            return [f"[{ref}] 수정 요청을 받지 않았다: {problem or '이 PC에서 처리 중인 태스크가 아니다'}"]
+            return [f"[{ref}] 수정 요청을 받지 않았습니다: {problem or '이 PC에서 처리 중인 태스크가 아닙니다'}"]
         if run.get("phase") not in ("review", "pr"):
-            return [f"[{ref}] 검수를 기다리는 태스크가 아니다"]
+            return [f"[{ref}] 검수를 기다리는 태스크가 아닙니다"]
         with self.store.editing() as data:
             if run.get("phase") == "pr":  # PR 대기는 칸을 비워 두므로, 코딩으로 돌아올 때 동시 처리 상한을 다시 본다
                 active = [r for r in self.running(data) if r.ref != ref and r.phase in d.ACTIVE_PHASES]
                 if len(active) >= d.MAX_PARALLEL:
-                    return [(f"[{ref}] 동시에 처리하는 태스크가 {d.MAX_PARALLEL}개라 수정 요청을 받지 않았다. "
-                            "다른 태스크가 끝난 뒤 다시 보낸다")]
+                    return [(f"[{ref}] 동시에 처리하는 태스크가 {d.MAX_PARALLEL}개라 수정 요청을 받지 않았습니다. "
+                            "다른 태스크가 끝난 뒤 다시 보내 주세요")]
             if ref in data["running"]:
                 data["running"][ref]["phase"] = "coding"
         self.plane.comment(run["id"], f"담당자 수정 요청: {note or '(내용 없음)'}")
-        return [f"[{ref}] 수정 요청을 받았다. 같은 작업 폴더에서 고친 뒤 검수를 다시 요청한다: {note or '(내용 없음)'}"]
+        return [f"[{ref}] 수정 요청을 받았습니다. 같은 작업 폴더에서 고친 뒤 검수를 다시 요청합니다: {note or '(내용 없음)'}"]
 
     def need_human(self, ref: str, reason: str) -> list[str]:
         task = self.plane.item(ref)
@@ -331,7 +331,7 @@ class Flow:
         with self.store.editing() as data:
             if ref in data["running"]:
                 data["running"][ref]["phase"] = "human"
-        return [f"⚠️ **[{ref}] 사람 확인이 필요하다**\n- 이유: {reason}"]
+        return [f"⚠️ **[{ref}] 사람 확인이 필요합니다**\n- 이유: {reason}"]
 
     # ---- 주기 확인: 병합 → 완료 ----
 
@@ -357,35 +357,35 @@ class Flow:
         with self.store.editing() as data:
             data["running"].pop(ref, None)
             data.setdefault("kept", []).append({**run, "ref": ref, "kept_at": self.now().isoformat()})
-        return [f"[{ref}] 사람이 Plane에서 태스크를 끝냈다. 폴더 점유를 풀었다. 작업 폴더는 남겼다: {run['path']}"]
+        return [f"[{ref}] 사람이 Plane에서 태스크를 끝냈습니다. 폴더 점유를 풀었습니다. 작업 폴더는 남겼습니다: {run['path']}"]
 
     def _close_if_merged(self, ref: str, run: dict) -> list[str]:
         state, pr_head = self.git.pr_state(self.s.team_repo, run.get("pr_url") or run["branch"])
         url = run.get("pr_url", "")
         if state == "MERGED":
             self.plane.set_state(run["id"], self.state_id("done"))
-            self.plane.comment(run["id"], f"PR 병합을 확인했다: {url}")
+            self.plane.comment(run["id"], f"PR 병합을 확인했습니다: {url}")
             path = Path(run["path"])
             leftover = self.git.local_only_work(path, pr_head or run.get("pushed_sha", ""))
             if leftover:
-                note = f"작업 폴더는 지우지 않았다({', '.join(leftover)}): {path}"
+                note = f"작업 폴더는 지우지 않았습니다({', '.join(leftover)}): {path}"
             else:
                 removed, branch_gone = self.git.remove_worktree(self.s.team_repo, path, run["branch"])
                 if not removed:
                     leftover = ["폴더 지우기 실패"]
-                    note = f"작업 폴더를 지우지 못했다(다른 프로그램이 쓰는 중일 수 있다): {path}"
+                    note = f"작업 폴더를 지우지 못했습니다(다른 프로그램이 쓰는 중일 수 있습니다): {path}"
                 else:
-                    note = "작업 폴더를 지웠다" + ("" if branch_gone else f". 브랜치 {run['branch']}는 남겼다(git branch -d가 거절)")
+                    note = "작업 폴더를 지웠습니다" + ("" if branch_gone else f". 브랜치 {run['branch']}는 남겼습니다(git branch -d가 거절)")
             with self.store.editing() as data:
                 data["running"].pop(ref, None)
                 if leftover:
                     data.setdefault("kept", []).append({**run, "ref": ref, "kept_at": self.now().isoformat()})
-            return [f"[{ref}] 병합을 확인하고 Plane 태스크를 완료로 옮겼다. {note}", *self.candidates()]
+            return [f"[{ref}] 병합을 확인하고 Plane 태스크를 완료로 옮겼습니다. {note}", *self.candidates()]
         if state == "CLOSED":
             with self.store.editing() as data:
                 if ref in data["running"]:
                     data["running"][ref]["phase"] = "human"
-            return [f"[{ref}] PR이 병합되지 않고 닫혔다. 담당자가 확인한다: {url}"]
+            return [f"[{ref}] PR이 병합되지 않고 닫혔습니다. 담당자가 확인해 주세요: {url}"]
         return []
 
     # ---- 자동 시작 ----
@@ -448,7 +448,7 @@ class Flow:
         until = now + timedelta(hours=hours)
         problems = d.reservation_problems(target, until, now)
         if problems:
-            return ["예약하지 않았다: " + "; ".join(problems)]
+            return ["예약하지 않았습니다: " + "; ".join(problems)]
         clash = d.reservation_conflict([r for _, r in self._reservations()], target, now)
         if clash:
             return [self._clash_line(target, clash)]
@@ -462,12 +462,12 @@ class Flow:
         if winner is not None and winner.id != mine.id:
             self.plane.set_state(mine.id, self.state_id("done"))
             return [self._clash_line(target, winner)]
-        return [f"{d.TARGET_NAMES[target]}를 {until:%m-%d %H:%M}까지 예약했다({purpose})"]
+        return [f"{d.TARGET_NAMES[target]}를 {until:%m-%d %H:%M}까지 예약했습니다({purpose})"]
 
     @staticmethod
     def _clash_line(target: str, clash: d.Reservation) -> str:
-        return (f"예약하지 않았다: {d.TARGET_NAMES[target]}는 {clash.who}가 {clash.until:%m-%d %H:%M}까지 "
-                f"예약했다({clash.purpose})")
+        return (f"예약하지 않았습니다: {d.TARGET_NAMES[target]}는 {clash.who}가 {clash.until:%m-%d %H:%M}까지 "
+                f"예약했습니다({clash.purpose})")
 
     def release(self, target: str) -> list[str]:
         done = self.state_id("done")
@@ -476,12 +476,12 @@ class Flow:
             if r.who == self.s.me and r.target == target:
                 self.plane.set_state(t.id, done)
                 released += 1
-        return [f"{d.TARGET_NAMES.get(target, target)} 예약을 풀었다" if released else "풀 예약이 없다"]
+        return [f"{d.TARGET_NAMES.get(target, target)} 예약을 풀었습니다" if released else "풀 예약이 없습니다"]
 
     def task_status(self, ref: str) -> list[str]:
         run = self.store.read()["running"].get(ref)
         if not run:
-            return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아니다"]
+            return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아닙니다"]
         names = {"starting": "시작 중", "coding": "코딩 중", "review": "담당자 검수 대기", "pr": "PR 병합 대기",
                  "human": "사람 필요"}
         line = (f"[{ref}] {names.get(run.get('phase'), run.get('phase'))}. 브랜치 {run['branch']}, "

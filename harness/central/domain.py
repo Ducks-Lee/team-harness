@@ -230,7 +230,7 @@ def machine_problems(item: Item) -> list[str]:
     criteria = sections.get("완료 기준")
     if len(criteria) > MAX_CRITERIA:
         problems.append(f"완료 기준이 {len(criteria)}줄이다({MAX_CRITERIA}줄 이하로 쓴다)")
-    problems += [p for p in template_problems(sections) if p != "완료 기준이 비었다"]
+    problems += [p for p in template_problems(sections) if p != "완료 기준이 비었습니다"]
     return problems
 
 

@@ -136,12 +136,12 @@ def template_problems(sections: Sections) -> list[str]:
     criteria = sections.get("완료 기준")
     checks = sections.get("확인 방법")
     if not criteria:
-        problems.append("완료 기준이 비었다")
+        problems.append("완료 기준이 비었습니다")
     elif checks:
         if len(checks) != len(criteria):
-            problems.append(f"완료 기준 {len(criteria)}개와 확인 방법 {len(checks)}개의 수가 다르다")
+            problems.append(f"완료 기준 {len(criteria)}개와 확인 방법 {len(checks)}개의 수가 다릅니다")
     elif not all("확인:" in c or "확인 :" in c for c in criteria):
-        problems.append("확인 방법이 비었다")
+        problems.append("확인 방법이 비었습니다")
     return problems
 
 
@@ -169,10 +169,10 @@ def prereq_reasons(task: Task, open_blockers: list[str], linked_refs: set[str]) 
     linked_refs: Plane 관계로 이어진 선행 전부(끝난 것 포함)."""
     reasons = []
     if open_blockers:
-        reasons.append("선행 태스크가 끝나지 않았다: " + ", ".join(open_blockers))
+        reasons.append("선행 태스크가 끝나지 않았습니다: " + ", ".join(open_blockers))
     unlinked = [r for r in listed_prereqs(parse_sections(task.description_html)) if r not in linked_refs]
     if unlinked:
-        reasons.append("선행 태스크가 설명에만 적혀 있다. Plane에서 선행 관계로 연결해야 한다: " + ", ".join(unlinked))
+        reasons.append("선행 태스크가 설명에만 적혀 있습니다. Plane에서 선행 관계로 연결해야 합니다: " + ", ".join(unlinked))
     return reasons
 
 
@@ -188,7 +188,7 @@ def pick_candidates(tasks: list[Task], me: str, agent_label: str, startable_stat
     return ready, held
 
 
-BUTTON_HINT = "버튼으로 시작하려면 내 봇 채널에서 봇을 멘션하고 `후보`라고 보낸다."
+BUTTON_HINT = "버튼으로 시작하려면 내 봇 채널에서 봇을 멘션하고 `후보`라고 보내 주세요."
 
 
 def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_folders: tuple[str, ...] = (),
@@ -208,9 +208,9 @@ def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_
         lines.append(f"{i}. **{task_code(task)}** {short_name(task)}{mark}")
         lines.append(f"   - 마감 {due} · 완료 기준 {len(sections.get('완료 기준'))}개 · 고칠 폴더 {scope}")
     if not ready:
-        lines.append("✅ 지금 시작할 수 있는 후보가 없다.")
+        lines.append("✅ 지금 시작할 수 있는 후보가 없습니다.")
     if held:
-        lines += ["", f"⏸ **보류 {len(held)}건** — 태스크를 고치면 후보가 된다"]
+        lines += ["", f"⏸ **보류 {len(held)}건** — 태스크를 고치면 후보가 됩니다"]
     for task, reasons in held:
         lines.append(f"- **{task_code(task)}** {short_name(task)}")
         lines += [f"  - {r}" for r in reasons]
@@ -279,13 +279,13 @@ def resolve_refs(refs: tuple[str, ...], last_candidates: list[str],
             if ref in (codes or {}):
                 out.append(codes[ref])
             else:
-                problems.append(f"후보 목록에 {ref}가 없다. 후보 목록을 다시 받는다")
+                problems.append(f"후보 목록에 {ref}가 없습니다. 후보 목록을 다시 받아 주세요")
         elif ref.isdigit():
             i = int(ref)
             if 1 <= i <= len(last_candidates):
                 out.append(last_candidates[i - 1])
             else:
-                problems.append(f"후보 {ref}번이 없다. 후보 목록을 다시 받는다")
+                problems.append(f"후보 {ref}번이 없습니다. 후보 목록을 다시 받아 주세요")
         else:
             out.append(ref)
     return list(dict.fromkeys(out)), problems
@@ -341,10 +341,10 @@ def scopes_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
 def start_blocker(running: list[Running], scope: tuple[str, ...], limit: int = MAX_PARALLEL) -> str | None:
     active = [r for r in running if r.phase in ACTIVE_PHASES]
     if len(active) >= limit:
-        return f"이 PC에서 이미 {len(active)}개를 처리 중이다(상한 {limit}개)"
+        return f"이 PC에서 이미 {len(active)}개를 처리 중입니다(상한 {limit}개)"
     for r in running:
         if scopes_overlap(r.scope, scope):
-            return f"진행 중인 {r.ref}와 손댈 범위가 겹친다"
+            return f"진행 중인 {r.ref}와 손댈 범위가 겹칩니다"
     return None
 
 
@@ -364,26 +364,26 @@ def approver_problem(actor_id: str, owner_id: str, session_actor_id: str = "") -
     """승인·수정 요청은 이 PC 담당자 본인만 한다. session_actor_id: Hermes가 넘긴 지금 말한 사람(있으면 우선)."""
     who = session_actor_id or actor_id
     if not who:
-        return "누가 승인했는지 알 수 없다"
+        return "누가 승인했는지 알 수 없습니다"
     if session_actor_id and actor_id and session_actor_id != actor_id:
-        return "승인한 사람 정보가 서로 다르다"
+        return "승인한 사람 정보가 서로 다릅니다"
     if who != owner_id:
-        return "태스크 담당자만 승인하거나 수정을 요청할 수 있다"
+        return "태스크 담당자만 승인하거나 수정을 요청할 수 있습니다"
     return None
 
 
 def approval_problems(phase: str, check_passed: bool, worktree_clean: bool,
                       head_sha: str = "", reviewed_sha: str = "") -> list[str]:
     if phase != "review":
-        return ["검수를 기다리는 태스크가 아니다. 먼저 검수 요청(ready)을 한다"]
+        return ["검수를 기다리는 태스크가 아닙니다. 먼저 검수 요청(ready)을 해 주세요"]
     problems = []
     if not reviewed_sha or head_sha != reviewed_sha:
-        problems.append(f"검수를 요청한 커밋({reviewed_sha[:7] or '없음'})과 지금 커밋({head_sha[:7]})이 다르다. "
-                        "검수를 다시 요청해야 한다")
+        problems.append(f"검수를 요청한 커밋({reviewed_sha[:7] or '없음'})과 지금 커밋({head_sha[:7]})이 다릅니다. "
+                        "검수를 다시 요청해야 합니다")
     if not worktree_clean:
-        problems.append("작업 폴더에 커밋하지 않은 변경이 있다")
+        problems.append("작업 폴더에 커밋하지 않은 변경이 있습니다")
     if not check_passed:
-        problems.append("미리 검사를 통과하지 못했다")
+        problems.append("미리 검사를 통과하지 못했습니다")
     return problems
 
 
@@ -407,7 +407,7 @@ def pr_body(task: Task, approver: str, approved_at: datetime, check_line: str, s
              f"- 승인한 커밋: {commit[:12] or '알 수 없음'}", "",
              "## 검사 결과", f"- {check_line or '미리 검사 통과'}", "",
              "## 완료 기준"]
-    lines += [f"{i}. {c}" for i, c in enumerate(criteria, 1)] or ["- (태스크에 완료 기준이 없다)"]
+    lines += [f"{i}. {c}" for i, c in enumerate(criteria, 1)] or ["- (태스크에 완료 기준이 없습니다)"]
     lines += ["", "## 완료 기준별 확인 결과와 수정 요약", summary.strip() or "(에이전트 요약 없음)"]
     if report.strip():
         lines += ["", report.strip()]
@@ -426,7 +426,7 @@ _RECORD = re.compile(r"<pre>(.*?)</pre>", re.DOTALL | re.IGNORECASE)
 
 def record_html(data: dict) -> str:
     body = html.escape(json.dumps(data, ensure_ascii=False, sort_keys=True))
-    return f"<p>Hermes가 쓰고 읽는 기록이다. 손으로 고치지 않는다.</p><pre>{body}</pre>"
+    return f"<p>Hermes가 쓰고 읽는 기록입니다. 손으로 고치지 마세요.</p><pre>{body}</pre>"
 
 
 def parse_record(description_html: str) -> dict | None:
@@ -443,11 +443,11 @@ def parse_record(description_html: str) -> dict | None:
 def reservation_problems(target: str, until: datetime, now: datetime) -> list[str]:
     problems = []
     if target not in TARGETS:
-        problems.append(f"예약할 수 있는 곳은 {', '.join(TARGETS)}뿐이다")
+        problems.append(f"예약할 수 있는 곳은 {', '.join(TARGETS)}뿐입니다")
     if until <= now:
-        problems.append("끝나는 시각이 지금보다 뒤여야 한다")
+        problems.append("끝나는 시각이 지금보다 뒤여야 합니다")
     elif until - now > timedelta(hours=MAX_RESERVATION_HOURS):
-        problems.append(f"한 번에 {MAX_RESERVATION_HOURS}시간까지만 예약한다")
+        problems.append(f"한 번에 {MAX_RESERVATION_HOURS}시간까지만 예약할 수 있습니다")
     return problems
 
 
