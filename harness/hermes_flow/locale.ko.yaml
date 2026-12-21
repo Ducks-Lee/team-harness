@@ -1,0 +1,13 @@
+# 하네스 설치 스크립트가 Hermes 홈의 locales/ko.yaml로 복사한다. Hermes 기본 한국어 문구 가운데 Discord에서 길게 보이는 것만 줄인다.
+gateway:
+  clarify:
+    skip_hint: "(건너뛰려면 skip)"
+  shutdown:
+    notice_shutdown: "⚠️ Hermes를 다시 켜는 중이다. 진행 중이던 일은 멈춘다."
+  startup:
+    online: "♻️ Hermes가 다시 켜졌다."
+platform:
+  discord:
+    prompt:
+      clarify_title: "선택"
+      clarify_hint_buttons: "버튼을 누르거나 ✏️ 기타로 직접 입력한다."

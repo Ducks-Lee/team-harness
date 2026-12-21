@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent)) if str(Path(__file__).resolve().parent.parent) not in sys.path else None
-from harness import local_check, pre_push_check, status_mark  # noqa: E402
+from harness import local_check, paths, pre_push_check, status_mark  # noqa: E402
 
 ZERO = "0" * 40
 
@@ -43,6 +43,8 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
         print("사용법: push_hook.py <원격 이름> <원격 주소> (git이 부른다)", file=sys.stderr)
         return 2
     remote_name, remote_url = argv[0], argv[1]
+    for name in paths.GIT_REPO_VARS:  # 아래 git 호출이 작업 폴더에서 저장소를 스스로 찾게 한다
+        os.environ.pop(name, None)
     ref_text = sys.stdin.read() if stdin_text is None else stdin_text
     rc = pre_push_check.main([remote_name, remote_url], stdin_text=ref_text)
     if rc != 0:

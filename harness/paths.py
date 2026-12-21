@@ -39,10 +39,20 @@ def base_version() -> str:
         return "0.0.0"
 
 
+# git 훅 안에서는 git이 GIT_DIR 같은 변수로 팀 저장소를 가리킨다. 하네스 저장소를 읽을 때 빼지 않으면 팀 저장소를 읽는다.
+GIT_REPO_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
+
+
+def env_without_git_repo() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in GIT_REPO_VARS}
+
+
 def harness_version() -> str:
     """통과 표시와 통과 기록에 남기는 하네스 판: '숫자 판+커밋 앞 12자리', 커밋 안 한 변경이 있으면 '-dirty'."""
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(HARNESS_HOME), *args], capture_output=True, text=True, encoding="utf-8")
+        return subprocess.run(["git", "-C", str(HARNESS_HOME), *args], capture_output=True, text=True, encoding="utf-8",
+                              env=env_without_git_repo())
 
     try:
         head = git("rev-parse", "--short=12", "HEAD")

@@ -756,3 +756,24 @@ def test_candidates_show_task_code_and_start_by_code():
     assert d.parse_command("6주-PM-01, T-2 시작").refs == ("6주-PM-01", "T-2")
     assert "후보 목록에 7주-PM-09가 없다" in flow.handle("7주-PM-09 시작", "1")[0]
     assert "시작했다" in flow.handle("6주-PM-01 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls
+
+
+def test_install_env_raises_command_timeout():
+    from harness.hermes_flow import install
+    m = Member("me-login", "나", "1", "10", "me")
+    env = install.plan_env("DISCORD_BOT_TOKEN=keep\nTERMINAL_MAX_FOREGROUND_TIMEOUT=600\n", m, "9")
+    assert "TERMINAL_MAX_FOREGROUND_TIMEOUT=3600" in env and "=600\n" not in env and "DISCORD_BOT_TOKEN=keep" in env
+
+
+def test_locale_overlay_keys_exist_in_hermes_shape():
+    import yaml
+    from harness.hermes_flow import install
+    d = yaml.safe_load(install.LOCALE_KO.read_text(encoding="utf-8"))
+    assert d["gateway"]["clarify"]["skip_hint"] and d["platform"]["discord"]["prompt"]["clarify_hint_buttons"]
+
+
+def test_flow_messages_are_one_item_with_short_lines():
+    flow, _plane, _git, _store = make_flow([task(1)])
+    out = flow.handle("1 시작", "1") if flow.candidates() else []
+    assert len(out) == 1 and out[0].splitlines()[0].endswith("시작했다**")
+    assert all(len(ln) < 120 for ln in out[0].splitlines())

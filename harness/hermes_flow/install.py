@@ -4,7 +4,7 @@
 
 하는 일(기존 파일은 고치기 전에 같은 폴더에 .bak-<시각>으로 남긴다)
   1. 개인 설정 쓰기: <Hermes 폴더>/team_flow/settings.json
-  2. Hermes .env의 Discord 허용값: DISCORD_ALLOWED_USERS(나, 기획자), DISCORD_ALLOWED_CHANNELS, DISCORD_HOME_CHANNEL(내 채널)
+  2. Hermes .env의 Discord 허용값: DISCORD_ALLOWED_USERS(나, 기획자), DISCORD_ALLOWED_CHANNELS, DISCORD_HOME_CHANNEL(내 채널), 명령 대기 상한 TERMINAL_MAX_FOREGROUND_TIMEOUT(60분)
   3. 상시 지시 파일: <Hermes 폴더>/SOUL.md
   4. Plane 연결: hermes mcp add plane (키는 ${PLANE_API_KEY} 참조로만 적는다)
   5. 예약 작업 스크립트(<Hermes 폴더>/scripts/team_*.py)와 예약 작업 다섯 개 등록
@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
 from harness.hermes_flow import settings as cfg
 
 CLI = ROOT / "harness" / "hermes_flow" / "cli.py"
+COMMAND_TIMEOUT = 3600  # 명령 하나를 기다리는 상한(초)
 CLARIFY_TIMEOUT = 1800  # 승인·시작 버튼을 30분 띄워 둔다(Hermes 기본 90초는 자리를 비우면 놓친다)
 CONFIG = (  # (설정 이름, 값, 실패 때 보일 이름)
     ("agent.clarify_timeout", str(CLARIFY_TIMEOUT), "버튼 대기 시간 설정"),
@@ -36,6 +37,7 @@ CONFIG = (  # (설정 이름, 값, 실패 때 보일 이름)
     ("display.platforms.discord.tool_progress", "off", "도구 실행 표시 끄기"),  # 채널에 명령 줄이 쌓이지 않게
 )
 SOUL_TEMPLATE = ROOT / "harness" / "hermes_flow" / "SOUL.template.md"
+LOCALE_KO = ROOT / "harness" / "hermes_flow" / "locale.ko.yaml"  # Discord에서 길게 보이는 Hermes 문구를 줄인다
 SCRIPTS = {"team_candidates.py": ("candidates", "--notice"), "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
            "team_autopick.py": "auto-pick", "team_pull_harness.py": "pull-harness"}
 
@@ -43,10 +45,12 @@ SCRIPTS = {"team_candidates.py": ("candidates", "--notice"), "team_sync.py": "sy
 # ---- 무엇을 바꿀지(판단) ----
 
 def plan_env(env_text: str, member: cfg.Member, planner_id: str) -> str:
-    """Hermes .env에서 Discord 허용값 세 줄만 바꾸거나 더한다. 다른 줄(봇 토큰 등)은 그대로 둔다."""
+    """Hermes .env에서 Discord 허용값 세 줄과 명령 대기 상한만 바꾸거나 더한다. 다른 줄(봇 토큰 등)은 그대로 둔다."""
     want = {"DISCORD_ALLOWED_USERS": f"{member.discord_id},{planner_id}",
             "DISCORD_ALLOWED_CHANNELS": member.channel_id,
-            "DISCORD_HOME_CHANNEL": member.channel_id}
+            "DISCORD_HOME_CHANNEL": member.channel_id,
+            # Hermes는 명령 하나를 기본 10분까지만 기다린다. 코딩 에이전트, 미리 검사, 승인(push 직전 검사 포함)은 더 걸릴 수 있다.
+            "TERMINAL_MAX_FOREGROUND_TIMEOUT": str(COMMAND_TIMEOUT)}
     out, seen = [], set()
     for line in env_text.splitlines():
         key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else ""
@@ -260,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     env_text = env_path.read_text(encoding="utf-8", errors="replace") if env_path.is_file() else ""
     inst.write(env_path, plan_env(env_text, member, team.planner_discord_id))
     inst.write(home / "SOUL.md", plan_soul(SOUL_TEMPLATE.read_text(encoding="utf-8"), member, ROOT, team.base_branch))
+    inst.write(home / "locales" / "ko.yaml", LOCALE_KO.read_text(encoding="utf-8"))
     for name, command in SCRIPTS.items():
         inst.write(home / "scripts" / name, plan_script(CLI, command))
 

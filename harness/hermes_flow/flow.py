@@ -192,7 +192,8 @@ class Flow:
         with self.store.editing() as data:
             data["running"][ref]["phase"] = "coding"
         scope = ", ".join(run["scope"]) or "없음"
-        return [f"[{ref}] 시작했다. 작업 폴더: {run['path']} 브랜치: {run['branch']} 고칠 폴더: {scope}"]
+        return ["\n".join([f"▶️ **[{ref}] 시작했다**", f"- 고칠 폴더: {scope}", f"- 브랜치: `{run['branch']}`",
+                           f"- 작업 폴더: `{run['path']}`"])]
 
     def restart(self, ref: str, actor_id: str = "", session_actor_id: str = "") -> list[str]:
         """테스트가 틀렸다는 지적: 이전 작업 폴더와 브랜치는 그대로 두고 새 브랜치에서 테스트부터 다시 한다."""
@@ -261,9 +262,10 @@ class Flow:
             if ref in data["running"]:
                 data["running"][ref].update(phase="review", summary=summary, check_line=last, reviewed_sha=sha,
                                             report=report)
-        return [f"[{ref}] 검수를 요청했다. 브랜치 {run['branch']}, 커밋 {sha[:12]}, 미리 검사: {last}",
-                (f"승인하려면 [승인] 버튼을 누르거나 \"{ref} 승인\"이라고 보낸다. "
-                 f"고칠 점은 [수정 요청] 버튼이나 \"{ref} 수정 요청 <내용>\"으로 보낸다.")]
+        return ["\n".join([f"🔍 **[{ref}] 검수를 요청했다**", f"- 브랜치: `{run['branch']}`", f"- 커밋: `{sha[:12]}`",
+                           f"- 미리 검사: {last}"]),
+                "\n".join([f"승인: [승인] 버튼 또는 `{ref} 승인`",
+                           f"고칠 점: [수정 요청] 버튼 또는 `{ref} 수정 요청 <내용>`"])]
 
     def approve(self, ref: str, actor_id: str, session_actor_id: str = "") -> list[str]:
         """담당자 승인: 검수한 커밋이 그대로인지 보고 push하고 PR을 만든다(이미 있으면 그 PR에 더한다)."""
@@ -302,7 +304,8 @@ class Flow:
                                             approved_by=self.s.member.name, approved_at=at.isoformat())
         note = f"{self.s.member.name}이(가) {at:%Y-%m-%d %H:%M}에 커밋 {head[:12]}을 승인했다. {what}"
         self.plane.comment(task.id, note)
-        return [f"[{ref}] {note}"]
+        return ["\n".join([f"✅ **[{ref}] 승인했다**", f"- 승인: {self.s.member.name}, {at:%m-%d %H:%M}, 커밋 `{head[:12]}`",
+                           f"- {what.rsplit(': ', 1)[0]}", f"- PR: {url}"])]
 
     def request_changes(self, ref: str, note: str, actor_id: str, session_actor_id: str = "") -> list[str]:
         problem = d.approver_problem(actor_id, self.s.member.discord_id, session_actor_id)
@@ -328,7 +331,7 @@ class Flow:
         with self.store.editing() as data:
             if ref in data["running"]:
                 data["running"][ref]["phase"] = "human"
-        return [f"[{ref}] 사람 필요로 넘겼다: {reason}"]
+        return [f"⚠️ **[{ref}] 사람 확인이 필요하다**\n- 이유: {reason}"]
 
     # ---- 주기 확인: 병합 → 완료 ----
 
