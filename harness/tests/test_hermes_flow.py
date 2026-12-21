@@ -555,7 +555,7 @@ def test_install_plans():
     assert install.mcp_disabled("  plane            uvx plane-mcp-server   all   \x1b[2m✗ disabled\x1b[0m\n")
     assert not install.mcp_disabled("  plane            uvx plane-mcp-server   all   ✓ enabled\n")
     jobs = install.plan_cron(m)
-    assert [j["name"] for j in jobs] == ["팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 자동 시작"]
+    assert [j["name"] for j in jobs] == ["팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 하네스 받기", "팀 자동 시작"]
     assert "discord:10" in jobs[0]["args"] and "--no-agent" in jobs[0]["args"]
     mcp = install.plan_mcp(parse_team(TEAM))
     assert mcp[-2:] == ["--args", "plane-mcp-server"] and "PLANE_API_KEY=${PLANE_API_KEY}" in mcp
@@ -670,3 +670,27 @@ def test_flow_human_task_with_reopened_merged_pr_closes():
     git.merged = "MERGED"
     out = flow.sync()
     assert "완료로 옮겼다" in out[0] and "T-1" not in store.data["running"]
+
+
+def test_pull_harness_command_pulls_this_harness_repo_without_task_settings(monkeypatch):
+    from harness.hermes_flow import cli as flow_cli
+    import harness.central.app as central_app
+    seen = {}
+
+    def fake_pull(git, branch):
+        seen["path"], seen["branch"] = git.path, branch
+        return []
+
+    monkeypatch.setattr(central_app, "pull_harness", fake_pull)
+    monkeypatch.setattr(flow_cli, "build_flow", lambda: (_ for _ in ()).throw(AssertionError("설정을 읽으면 안 된다")))
+    assert flow_cli.main(["pull-harness"]) == 0
+    assert seen == {"path": flow_cli.ROOT, "branch": "main"}
+
+
+def test_installer_plans_daily_harness_pull_to_member_channel():
+    from harness.hermes_flow import install
+    from harness.hermes_flow import settings as cfg
+    member = cfg.Member(login="me", name="나", discord_id="1", channel_id="42", plane_user_id="u", coder="claude")
+    job = next(j for j in install.plan_cron(member) if j["name"] == "팀 하네스 받기")
+    assert "team_pull_harness.py" in job["args"] and "discord:42" in job["args"]
+    assert install.SCRIPTS["team_pull_harness.py"] == "pull-harness"

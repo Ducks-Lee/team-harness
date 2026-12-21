@@ -11,6 +11,7 @@
   python <하네스>/harness/hermes_flow/cli.py sync                    PR 병합 → Plane 완료, 작업 폴더 정리
   python <하네스>/harness/hermes_flow/cli.py auto-pick               자동 시작할 태스크 번호(없으면 빈 출력)
   python <하네스>/harness/hermes_flow/cli.py heartbeat               생존 신호
+  python <하네스>/harness/hermes_flow/cli.py pull-harness            하네스 저장소 받기(main, fast-forward만)
   python <하네스>/harness/hermes_flow/cli.py reserve cluster --hours 0.5 --purpose "부하 시험" [--task <태스크>]
   python <하네스>/harness/hermes_flow/cli.py release cluster
   python <하네스>/harness/hermes_flow/cli.py status [<태스크>]        팀 진행 상황(태스크를 주면 그 태스크 단계)
@@ -77,6 +78,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("sync")
     sub.add_parser("auto-pick")
     sub.add_parser("heartbeat")
+    sub.add_parser("pull-harness")
     rv = sub.add_parser("reserve")
     rv.add_argument("target")
     rv.add_argument("--hours", type=float, required=True)
@@ -86,6 +88,13 @@ def parser() -> argparse.ArgumentParser:
     rl.add_argument("target")
     sub.add_parser("status").add_argument("ref", nargs="?", default="")
     return p
+
+
+def pull_own_harness() -> list[str]:
+    """이 PC의 하네스 저장소(이 파일이 든 저장소)를 main에서 fast-forward로만 받는다. 태스크 설정은 읽지 않는다."""
+    from harness.central.app import pull_harness
+    from harness.central.infra import Git
+    return pull_harness(Git(ROOT), "main")
 
 
 def run(args: argparse.Namespace, flow: Flow) -> list[str]:
@@ -127,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parser().parse_args(argv)
     try:
-        lines = run(args, build_flow())
+        lines = pull_own_harness() if args.cmd == "pull-harness" else run(args, build_flow())
     except Exception as e:  # noqa: BLE001 - 예약 작업의 실패 알림으로 그대로 보낸다
         print(f"[오류] {e}")
         return 1

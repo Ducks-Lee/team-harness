@@ -7,7 +7,7 @@
   2. Hermes .env의 Discord 허용값: DISCORD_ALLOWED_USERS(나, 기획자), DISCORD_ALLOWED_CHANNELS, DISCORD_HOME_CHANNEL(내 채널)
   3. 상시 지시 파일: <Hermes 폴더>/SOUL.md
   4. Plane 연결: hermes mcp add plane (키는 ${PLANE_API_KEY} 참조로만 적는다)
-  5. 예약 작업 스크립트(<Hermes 폴더>/scripts/team_*.py)와 예약 작업 네 개 등록
+  5. 예약 작업 스크립트(<Hermes 폴더>/scripts/team_*.py)와 예약 작업 다섯 개 등록
 비밀값은 받지 않는다. PLANE_API_KEY는 사용자 환경 변수로 미리 넣어 둔다.
 계층: 무엇을 바꿀지 정하는 함수(plan_*)는 순수 함수, 파일 쓰기와 hermes 명령은 Installer에만 있다.
 """
@@ -31,7 +31,7 @@ from harness.hermes_flow import settings as cfg
 CLI = ROOT / "harness" / "hermes_flow" / "cli.py"
 SOUL_TEMPLATE = ROOT / "harness" / "hermes_flow" / "SOUL.template.md"
 SCRIPTS = {"team_candidates.py": "candidates", "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
-           "team_autopick.py": "auto-pick"}
+           "team_autopick.py": "auto-pick", "team_pull_harness.py": "pull-harness"}
 
 
 # ---- 무엇을 바꿀지(판단) ----
@@ -76,6 +76,8 @@ def plan_cron(member: cfg.Member) -> list[dict]:
                                          "--script", "team_sync.py", "--deliver", target, "--no-wrap-response", *tz]},
         {"name": "팀 생존 신호", "args": ["every 5m", "--name", "팀 생존 신호", "--no-agent",
                                       "--script", "team_heartbeat.py", "--deliver", "local", *tz]},
+        {"name": "팀 하네스 받기", "args": ["30 8 * * *", "--name", "팀 하네스 받기", "--no-agent",
+                                       "--script", "team_pull_harness.py", "--deliver", target, "--no-wrap-response", *tz]},
         {"name": "팀 자동 시작", "args": ["every 30m", "자동 시작 예약 작업이다. SOUL.md 5장대로 한다.",
                                       "--name", "팀 자동 시작", "--monitor-script", "team_autopick.py",
                                       "--deliver", target, *tz]},

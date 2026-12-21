@@ -177,25 +177,7 @@ class Central:
     # ---- 하네스 받기 ----
 
     def pull_harness(self, branch: str = "main") -> list[str]:
-        g = self.harness_git
-        current = g.branch()
-        if current != branch:
-            where = current or "브랜치 없음"
-            return [f"하네스 저장소가 {branch}가 아니라 {where}에 있어 받지 않았다. {branch}로 돌아간 뒤 다시 받는다"]
-        dirty = g.dirty()
-        if dirty:
-            return d.harness_pull_lines(d.Pull(dirty=dirty))
-        old = g.head()
-        target = g.fetch(branch)
-        if old == target:
-            return []
-        if not g.is_ancestor(old, target):
-            return d.harness_pull_lines(d.Pull(behind=True))
-        old_version = (g.show(old, "VERSION") or "?").strip()
-        changed = g.changed_files(old, target)
-        g.ff_merge(target)
-        new_version = (g.show(target, "VERSION") or "?").strip()
-        return d.harness_pull_lines(d.Pull([], True, True, old_version, new_version, target, changed))
+        return pull_harness(self.harness_git, branch)
 
     # ---- 질문 봇 지식 ----
 
@@ -222,3 +204,25 @@ class Central:
                 if text is not None:
                     out[p] = text
         return out
+
+
+def pull_harness(g, branch: str = "main") -> list[str]:
+    """하네스 저장소를 fast-forward로만 받는다. 중앙 Hermes와 팀원 PC Hermes가 같이 쓴다."""
+    current = g.branch()
+    if current != branch:
+        where = current or "브랜치 없음"
+        return [f"하네스 저장소가 {branch}가 아니라 {where}에 있어 받지 않았다. {branch}로 돌아간 뒤 다시 받는다"]
+    dirty = g.dirty()
+    if dirty:
+        return d.harness_pull_lines(d.Pull(dirty=dirty))
+    old = g.head()
+    target = g.fetch(branch)
+    if old == target:
+        return []
+    if not g.is_ancestor(old, target):
+        return d.harness_pull_lines(d.Pull(behind=True))
+    old_version = (g.show(old, "VERSION") or "?").strip()
+    changed = g.changed_files(old, target)
+    g.ff_merge(target)
+    new_version = (g.show(target, "VERSION") or "?").strip()
+    return d.harness_pull_lines(d.Pull([], True, True, old_version, new_version, target, changed))
