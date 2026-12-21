@@ -48,11 +48,11 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
     if rc != 0:
         return rc
     repo = Path(local_check.git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
-    base = local_check.git(repo, "config", "--get", "harness.baseBranch", check=False).strip() or "dev"
     quality = quality_change_requested(repo)
     passed = []
     for branch, sha in branch_targets(pre_push_check.parse_ref_lines(ref_text)):
         print(f"[하네스] {branch} 검사 시작", file=sys.stderr, flush=True)
+        base = local_check.base_branch(repo, remote_name, sha, branch=branch)
         outcome = local_check.run(local_check.Target(repo, sha, branch, f"{remote_name}/{base}", quality))
         for line in outcome.lines:
             print(f"[하네스] {line}", file=sys.stderr)

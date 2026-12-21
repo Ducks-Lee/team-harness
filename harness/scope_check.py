@@ -1,19 +1,19 @@
 """PR의 역할 폴더 확인: push 직전 검사의 사람 브랜치 판정을 PR에서 한 번 더 돈다.
 
-팀 저장소의 PR 확인 워크플로(pull_request_target)가 이 하네스 저장소를 받아 실행한다. PR 코드는 받지도 실행하지도 않는다.
-판정은 push 직전 검사와 같은 함수(agent_check.human_scope_problems)를 쓰고, push한 사람 대신 PR 작성자 계정으로 본다.
-태스크 번호는 PR 브랜치 이름에서 먼저 찾고, 없으면 커밋 메시지와 PR 제목에서 찾는다.
-Plane 키(PLANE_API_KEY)와 Plane 위치 값이 없으면 역할 폴더와 공용 폴더만 허용하고 그 사실을 적는다.
+팀 저장소의 PR 확인 워크플로(pull_request)가 이 하네스 저장소를 받아 실행한다. PR 코드는 실행하지 않는다.
+판정은 push 직전 검사와 같은 규칙을 쓰고, push한 사람 대신 PR 작성자 계정으로 본다.
+담당 밖 폴더는 Plane 대신 PR 본문의 "고칠 폴더: ml/serving, libs/x" 줄로 허용한다. 팀 저장소는 공개 저장소라
+워크플로에 Plane 키를 두지 않는다. 그 줄이 정당한지는 CODEOWNERS로 지정되는 폴더 담당 리뷰어가 본다.
 
 사용(워크플로가 환경 변수로 값을 넘긴다)
   python harness/scope_check.py pr
-  환경 변수: GH_TOKEN, REPO, PR_NUMBER, PR_AUTHOR, PR_TITLE, HEAD_REF, BASE_REF, SAME_REPO,
-            PLANE_API_KEY, PLANE_BASE_URL, PLANE_WORKSPACE, PLANE_PROJECT_ID, PLANE_PROJECT_IDENTIFIER(없어도 됨)
+  환경 변수: GH_TOKEN, REPO, PR_NUMBER, PR_AUTHOR, PR_BODY, HEAD_REF, BASE_REF, SAME_REPO
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,45 +21,56 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from harness import task_scope
 from harness.agent_check import (
     ROLES_FILE,
     human_outside,
-    human_scope_problems,
     role_scopes,
     scope_problems,
 )
 
+BODY_HINT = "담당 밖 폴더를 고쳐야 하면 PR 본문에 `고칠 폴더: ml/serving` 같은 줄을 적는다(여러 개면 쉼표로 나눈다)"
+_FOLDER_LINE = re.compile(r"^\s*(?:[-*]\s*)?\**고칠 폴더\**\s*[:：]\s*(.+?)\s*$")
+
 # ---- 판단 ----
 
-def judge(changed, author: str, roles: dict, branch: str, messages, cfg, why_no_cfg: str,
-          resolve=task_scope.resolve) -> tuple[bool, list[str]]:
+
+def body_folders(body: str) -> list[str]:
+    """PR 본문의 '고칠 폴더:' 줄에서 폴더 목록을 읽는다. 백틱과 앞뒤 /는 뗀다."""
+    folders: list[str] = []
+    for line in (body or "").splitlines():
+        m = _FOLDER_LINE.match(line)
+        if not m:
+            continue
+        for part in re.split(r"[,，、]", m.group(1)):
+            f = part.strip().strip("`").strip().strip("/")
+            if f and f not in folders:
+                folders.append(f)
+    return folders
+
+
+def judge(changed, author: str, roles: dict, branch: str, body: str) -> tuple[bool, list[str]]:
     """(통과 여부, 요약 줄)."""
+    folders = body_folders(body)
     if branch.startswith("agent/"):
-        return judge_agent(changed, author, roles, branch, messages, cfg, why_no_cfg, resolve)
-    outside, own = human_outside(changed, author, roles)
+        return judge_agent(changed, author, roles, folders)
+    outside, own = human_outside(changed, author, roles, folders)
     if own is None:
         return True, [f"PR 작성자 `{author}`은 harness/roles.json에 역할이 없어 역할 폴더 검사를 하지 않았다."]
     if not outside:
-        return True, ["바뀐 파일이 모두 작성자의 역할 폴더나 공용 폴더 안이다."]
-    found = resolve(branch, messages, cfg, why_no_cfg)
-    problems = human_scope_problems(changed, author, roles, found.folders, found.refs, found.plane_problem)
-    if not problems:
-        return True, [f"역할 밖 파일은 태스크 {', '.join(found.refs)}의 '고칠 폴더' 안이다."]
-    return False, problems
+        extra = f" PR 본문의 고칠 폴더({', '.join(folders)})도 허용했다." if folders else ""
+        return True, ["바뀐 파일이 모두 작성자의 역할 폴더나 공용 폴더 안이다." + extra]
+    shown = ", ".join(outside[:10]) + (f" 외 {len(outside) - 10}개" if len(outside) > 10 else "")
+    found = ", ".join(folders) if folders else "없음"
+    return False, [f"역할 폴더({', '.join(own)})와 PR 본문의 고칠 폴더({found}) 밖의 파일이다: {shown}", BODY_HINT]
 
 
-def judge_agent(changed, author: str, roles: dict, branch: str, messages, cfg, why_no_cfg: str,
-                resolve=task_scope.resolve) -> tuple[bool, list[str]]:
-    """에이전트 브랜치: push 직전 검사처럼 태스크 '고칠 폴더'가 있으면 그 폴더만, 없으면 역할 폴더만 허용한다."""
+def judge_agent(changed, author: str, roles: dict, folders: list[str]) -> tuple[bool, list[str]]:
+    """에이전트 브랜치: push 직전 검사처럼 고칠 폴더가 있으면 그 폴더만, 없으면 역할 폴더만 허용한다."""
     scopes, why = role_scopes(author, roles)
     if why:
         return False, [f"에이전트 브랜치인데 {why}"]
-    found = resolve(branch, messages, cfg, why_no_cfg)
-    allowed, label = (found.folders, "태스크의 고칠 폴더") if found.folders else (scopes, "역할 폴더")
+    allowed, label = (folders, "PR 본문의 고칠 폴더") if folders else (scopes, "역할 폴더")
     problems = scope_problems(changed, allowed, label)
-    if found.plane_problem and not found.folders:
-        problems += [f"{found.plane_problem}. 그래서 역할 폴더로 판정했다"] if problems else []
     if problems:
         return False, problems
     return True, [f"에이전트 브랜치의 바뀐 파일이 모두 {label}({', '.join(allowed)}) 안이다."]
@@ -96,7 +107,6 @@ def main(argv=None) -> int:
     repo, number = env["REPO"], env["PR_NUMBER"]
     try:
         files = gh_pages(f"repos/{repo}/pulls/{number}/files?per_page=100")
-        commits = gh_pages(f"repos/{repo}/pulls/{number}/commits?per_page=100")
     except RuntimeError as err:
         return finish(False, [f"{err}. 잠시 뒤 다시 실행(Re-run)을 누른다."])
     changed = []
@@ -104,12 +114,8 @@ def main(argv=None) -> int:
         for path in (f.get("filename"), f.get("previous_filename")):
             if path and path not in changed:
                 changed.append(path)
-    messages = [c.get("commit", {}).get("message", "") for c in commits] + [env.get("PR_TITLE", "")]
     roles = json.loads(ROLES_FILE.read_text(encoding="utf-8"))
-    cfg, why = task_scope.config_from(dict(env))
-    if cfg is None and not env.get("PLANE_API_KEY"):
-        why = "저장소 비밀값 PLANE_API_KEY가 없어 Plane을 읽지 않았다"
-    return finish(*judge(changed, env.get("PR_AUTHOR", ""), roles, env.get("HEAD_REF", ""), messages, cfg, why))
+    return finish(*judge(changed, env.get("PR_AUTHOR", ""), roles, env.get("HEAD_REF", ""), env.get("PR_BODY", "")))
 
 
 if __name__ == "__main__":

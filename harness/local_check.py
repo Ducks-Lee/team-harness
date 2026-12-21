@@ -76,6 +76,45 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
     return out.stdout
 
 
+def has_harness_rules(repo: Path, commit: str) -> bool:
+    """하네스가 들어온 커밋인지 본다. doc, infra처럼 dev를 아직 받지 않은 브랜치에는 규칙 파일과 검사 이미지용 의존성 목록이 없다."""
+    return bool(git(repo, "cat-file", "-t", f"{commit}:harness/AGENTS.md", check=False).strip())
+
+
+BASE_CANDIDATES = ("dev", "doc", "infra")
+
+
+def choose_base(counts: list[tuple[str, int | None]]) -> str | None:
+    """[(브랜치 이름, 검사할 커밋에만 있고 그 브랜치에는 없는 커밋 수)] → 가장 가까운 브랜치.
+    원격에 없는 브랜치는 수가 None이다. 수가 같으면 앞에 적힌 브랜치를 고른다."""
+    best = None
+    for name, n in counts:
+        if n is not None and (best is None or n < best[1]):
+            best = (name, n)
+    return best[0] if best else None
+
+
+def base_branch(repo: Path, remote: str, head: str, explicit: str | None = None, branch: str | None = None) -> str:
+    """바뀐 파일을 셀 기준 브랜치. 팀은 dev, doc, infra에서 따로 일하므로 그중 검사할 커밋과 가장 가까운 것을 고른다.
+    --base로 주거나 브랜치에 git config branch.<이름>.harnessBase를 적으면 그대로 쓴다(어림이 틀릴 때, 예: doc 커밋을 dev로 옮기는 브랜치).
+    git config harness.baseBranch(기본 dev)는 수가 같을 때 먼저 고를 브랜치다."""
+    if not explicit and branch:
+        explicit = git(repo, "config", "--get", f"branch.{branch}.harnessBase", check=False).strip()
+    if explicit:
+        return explicit
+    first = git(repo, "config", "--get", "harness.baseBranch", check=False).strip() or "dev"
+    extra = git(repo, "config", "--get", "harness.baseBranches", check=False).split() or list(BASE_CANDIDATES)
+    names = list(dict.fromkeys([first, *extra]))
+    counts = []
+    for name in names:
+        ref = f"{remote}/{name}"
+        if not git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False).strip():
+            counts.append((name, None))
+            continue
+        counts.append((name, int(git(repo, "rev-list", "--count", f"{ref}..{head}").strip() or 0)))
+    return choose_base(counts) or first
+
+
 def git_dir(repo: Path) -> Path:
     raw = git(repo, "rev-parse", "--git-common-dir").strip()
     path = Path(raw)
@@ -304,6 +343,11 @@ def run(target: Target, use_cache: bool = True) -> Outcome:
     notes = human.notes
     if human.problems:  # push가 막힐 것이므로 오래 걸리는 Docker 검사는 돌리지 않는다
         return Outcome(False, [*notes, "[실패] 아래를 고친 뒤 다시 돌린다."] + [f"  - {p}" for p in human.problems], False, key)
+    if (not is_agent_branch(target.branch) and not has_harness_rules(target.repo, target.head)
+            and not has_harness_rules(target.repo, base_sha)):
+        return Outcome(True, [*notes, f"이 커밋({target.head[:12]})과 기준 {target.base_ref}에는 하네스 규칙 파일(harness/AGENTS.md)이 없다. "
+                                      "dev가 아직 병합되지 않은 브랜치이므로 비밀값 점검과 역할 폴더 확인만 하고 Docker 검사는 건너뛴다."],
+                       False, key)
     if use_cache and local_plan.find_reusable(load_records(target.repo), key):
         return Outcome(True, [f"같은 커밋의 통과 기록이 있어 검사를 다시 돌리지 않았다({target.head[:12]})", *notes], True, key)
     scope = local_plan.decide_scope(changed_files(target.repo, merge_base, target.head))

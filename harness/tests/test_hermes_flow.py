@@ -162,6 +162,10 @@ def test_approval_problems_and_pr_body():
     assert d.branch_name("MLO01T5R-12") == "agent/mlo01t5r-12" and d.branch_name("X-1", 2) == "agent/x-1-2"
     body = d.pr_body(task(1), "오재석", NOW, "[통과] 모든 검사를 통과했다.", "1. 충족", "abcdef1234567890")
     assert "승인한 담당자: 오재석" in body and "승인한 커밋: abcdef123456" in body and "2026-12-22 10:00" in body and "1. API가 200" in body
+    from harness.scope_check import body_folders
+    scoped = task(1, description_html=GOOD.replace("손댈 범위", "고칠 폴더"))
+    folders = list(d.scope_of(d.parse_sections(scoped.description_html)))
+    assert folders and body_folders(d.pr_body(scoped, "오재석", NOW, "", "")) == folders
 
 
 def test_record_roundtrip_and_reservations():

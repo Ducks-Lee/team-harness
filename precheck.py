@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="push 직전 검사를 미리 돌린다")
     ap.add_argument("--repo", default=".")
     ap.add_argument("--remote", default="origin")
-    ap.add_argument("--base", default=None, help="기준 브랜치(기본: git config harness.baseBranch 또는 dev)")
+    ap.add_argument("--base", default=None, help="기준 브랜치(기본: dev, doc, infra 가운데 지금 커밋과 가장 가까운 것)")
     ap.add_argument("--quality-change", action="store_true")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--mark", action="store_true")
@@ -51,8 +51,8 @@ def main(argv: list[str] | None = None) -> int:
             print(message)
         print("남은 통과 표시 없음" if not results else "")
         return 0 if all(ok for ok, _ in results) else 1
-    base = args.base or local_check.git(repo, "config", "--get", "harness.baseBranch", check=False).strip() or "dev"
     head = local_check.git(repo, "rev-parse", "HEAD").strip()
+    base = local_check.base_branch(repo, args.remote, head, args.base, branch if branch != "HEAD" else None)
     branch = local_check.git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
     if not local_check.is_clean(repo):
         print("[주의] 커밋하지 않은 변경이 있다. 검사는 마지막 커밋만 보고, 이 결과는 push 때 다시 쓰지 않는다.")

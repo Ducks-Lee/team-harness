@@ -143,7 +143,8 @@ def role_scopes(author: str, roles: dict) -> tuple[list[str], str | None]:
 
 
 TASK_HINT = ("브랜치 이름이나 커밋 메시지에 태스크 번호(예: MLO01T5R-12)를 넣고, "
-             "그 태스크의 '고칠 폴더' 칸에 폴더를 적으면 통과한다")
+             "그 태스크의 '고칠 폴더' 칸에 폴더를 적으면 통과한다. "
+             "PR을 만들 때는 PR 본문에도 `고칠 폴더: <폴더>` 줄을 적는다(PR 확인은 Plane 대신 이 줄을 읽는다)")
 
 
 def human_outside(changed, author: str, roles: dict, task_folders=()) -> tuple[list[str], list[str] | None]:

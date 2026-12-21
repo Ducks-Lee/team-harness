@@ -21,6 +21,12 @@ HEADER = ("# 이 파일은 하네스 저장소의 harness/codeowners.py가 harne
           "# 브랜치 규칙의 \"코드 담당자 검토 필수\"는 켜지 않는다. GitHub가 PR마다 이 목록의 검토자에게 검토를 요청한다.\n")
 
 
+
+def _pattern(path: str) -> str:
+    """폴더는 끝에 /를 붙이고(그 아래 전부), README.md 같은 파일은 그 파일 하나만 잡는다."""
+    p = path.strip("/")
+    return f"/{p}" if "." in p.rsplit("/", 1)[-1].lstrip(".") else f"/{p}/"
+
 def _owners(logins) -> str:
     return " ".join(f"@{x}" for x in logins)
 
@@ -60,8 +66,8 @@ def build_codeowners(roles: dict) -> str:
                 if login not in folder_owners[folder.strip("/")]:
                     folder_owners[folder.strip("/")].append(login)
     lines = [HEADER, "# 역할 폴더: 그 역할 담당자"]
-    lines += [f"/{folder}/ {_owners(owners)}" for folder, owners in folder_owners.items()]
-    lines += ["", "# 공용 폴더: PM"] + [f"/{f.strip('/')}/ @{pm}" for f in common]
+    lines += [f"{_pattern(folder)} {_owners(owners)}" for folder, owners in folder_owners.items()]
+    lines += ["", "# 공용 폴더: PM"] + [f"{_pattern(f)} @{pm}" for f in common]
     extra = conf.get("extra") or []
     if extra:
         lines += ["", "# 따로 정한 파일" + (f": {conf['extra_note']}" if conf.get("extra_note") else "")]

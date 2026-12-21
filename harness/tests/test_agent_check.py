@@ -546,21 +546,23 @@ def test_task_scope_resolve_reads_folders_and_reports_plane_failure():
     assert task_scope.resolve("feat/x", [], None, "Plane 설정이 없다").plane_problem == "Plane 설정이 없다"
 
 
-def test_pr_scope_judge_uses_author_and_task_folders():
+def test_pr_scope_judge_uses_author_and_pr_body_folders():
     from harness import scope_check
-    from harness.task_scope import TaskScope
     roles = {"roles": {"backend": ["web"], "common": ["libs"]}, "members": {"alice": ["backend", "common"]}}
-    ok, lines = scope_check.judge(["web/a.py"], "alice", roles, "feat/x", [], None, "없음")
-    assert ok
-    ok, lines = scope_check.judge(["ml/a.py"], "bob", roles, "feat/x", [], None, "없음")
+    assert scope_check.judge(["web/a.py"], "alice", roles, "feat/x", "")[0]
+    ok, lines = scope_check.judge(["ml/a.py"], "bob", roles, "feat/x", "")
     assert ok and "역할이 없어" in lines[0]
-    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/x", [], None, "PLANE_API_KEY가 없어 Plane을 읽지 않았다",
-                                  resolve=lambda b, m, c, w: TaskScope(plane_problem=w))
-    assert not ok and any("PLANE_API_KEY" in x for x in lines)
-    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/T-1", [], object(), "",
-                                  resolve=lambda b, m, c, w: TaskScope(["T-1"], ["ml"]))
-    assert ok and "T-1" in lines[0]
+    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/x", "설명")
+    assert not ok and "고칠 폴더(없음)" in lines[0] and "고칠 폴더: ml/serving" in lines[1]
+    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/x", "요약\n고칠 폴더: `ml/`, data-pipeline")
+    assert ok and "ml, data-pipeline" in lines[0]
     assert scope_check.release_pr("dev", "main", True) and not scope_check.release_pr("dev", "main", False)
+
+
+def test_body_folders_reads_list_and_bold_lines():
+    from harness.scope_check import body_folders
+    assert body_folders("- **고칠 폴더**: ml/serving, libs/x\n고칠 폴더： ml/serving") == ["ml/serving", "libs/x"]
+    assert body_folders("고칠 폴더를 적지 않았다") == []
 
 
 def test_codeowners_from_roles():
@@ -579,29 +581,24 @@ def test_codeowners_from_roles():
     assert "/harness/ @Ducks-Lee" in build_codeowners(real)
 
 
-def test_pr_scope_check_never_prints_plane_key_on_failure():
-    from harness import scope_check, task_scope
-    roles = {"roles": {"backend": ["web"], "common": ["libs"]}, "members": {"alice": ["backend", "common"]}}
-    key = "plane_api_secretvalue123"
-    cfg, _ = task_scope.config_from({"PLANE_API_KEY": key, "PLANE_BASE_URL": "http://127.0.0.1:9", "PLANE_WORKSPACE": "w",
-                                     "PLANE_PROJECT_ID": "p", "PLANE_PROJECT_IDENTIFIER": "T"})
-    ok, lines = scope_check.judge(["ml/a.py"], "alice", roles, "feat/T-1", [], cfg, "")
-    text = "\n".join(lines)
-    assert not ok and "Plane에서 태스크(T-1)를 읽지 못했다" in text and key not in text
-
-
-def test_pr_scope_judge_agent_branch_uses_task_folders_only():
+def test_pr_scope_judge_agent_branch_uses_body_folders_only():
     from harness import scope_check
-    from harness.task_scope import TaskScope
     roles = {"roles": {"backend": ["web"], "common": ["libs"]}, "members": {"alice": ["backend", "common"]}}
-    ok, lines = scope_check.judge(["web/a.py"], "alice", roles, "agent/t-1", [], object(), "",
-                                  resolve=lambda b, m, c, w: TaskScope(["T-1"], ["web/api"]))
-    assert not ok and "태스크의 고칠 폴더" in lines[0]
-    ok, _ = scope_check.judge(["web/api/a.py"], "alice", roles, "agent/t-1", [], object(), "",
-                              resolve=lambda b, m, c, w: TaskScope(["T-1"], ["web/api"]))
-    assert ok
-    ok, _ = scope_check.judge(["web/a.py"], "alice", roles, "agent/t-1", [], None, "없음",
-                              resolve=lambda b, m, c, w: TaskScope())
-    assert ok
-    ok, lines = scope_check.judge(["web/a.py"], "bob", roles, "agent/t-1", [], None, "없음")
+    ok, lines = scope_check.judge(["web/a.py"], "alice", roles, "agent/t-1", "고칠 폴더: web/api")
+    assert not ok and "PR 본문의 고칠 폴더" in lines[0]
+    assert scope_check.judge(["web/api/a.py"], "alice", roles, "agent/t-1", "고칠 폴더: web/api")[0]
+    assert scope_check.judge(["web/a.py"], "alice", roles, "agent/t-1", "")[0]
+    ok, lines = scope_check.judge(["web/a.py"], "bob", roles, "agent/t-1", "")
     assert not ok and "역할" in lines[0]
+
+
+def test_every_member_can_change_docs_and_readme():
+    from harness.agent_check import human_scope_problems
+    roles = json.loads((Path(__file__).resolve().parents[1] / "roles.json").read_text(encoding="utf-8"))
+    for login in roles["members"]:
+        assert human_scope_problems(["docs/API_문서.md", "README.md"], login, roles) == []
+
+
+def test_codeowners_pattern_keeps_files_as_files():
+    from harness.codeowners import _pattern
+    assert _pattern("README.md") == "/README.md" and _pattern("docs") == "/docs/" and _pattern(".github") == "/.github/"

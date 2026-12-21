@@ -152,6 +152,8 @@ def team(tmp_path, monkeypatch):
         _git(work, "config", k, v)
     _git(work, "remote", "add", "origin", str(remote))
     (work / "a.txt").write_text("1\n")
+    (work / "harness").mkdir()
+    (work / "harness" / "AGENTS.md").write_text("# 규칙\n")
     _git(work, "add", "-A")
     _git(work, "commit", "-qm", "init")
     _git(work, "push", "-q", "origin", "dev")
@@ -279,9 +281,9 @@ def test_waiting_mark_does_not_block_others_and_vanished_file_counts_as_done(tmp
     assert status_mark.try_once(slow, FakeGh())[0] == "done"
 
 
-def test_workflow_runs_from_base_branch_and_skips_only_dev_to_main():
+def test_workflow_runs_from_pr_branch_and_skips_only_dev_to_main():
     ns, wf = _workflow_namespace()
-    assert "pull_request_target" in wf[True] or "pull_request_target" in wf.get("on", {})
+    assert "pull_request" in (wf.get(True) or wf.get("on") or {})
     assert ns["release_pr"]("dev", "main", True)
     assert not ns["release_pr"]("dev", "main", False) and not ns["release_pr"]("agent/x", "dev", True)
 
@@ -352,3 +354,69 @@ def test_branch_scope_is_read_from_branch_config_and_human_scope_blocks_outside_
     assert skipped.problems == [] and "역할이 없어" in skipped.notes[0]
 
 
+
+
+def test_choose_base_picks_closest_branch_and_keeps_order_on_ties():
+    assert local_check.choose_base([("dev", 62), ("doc", 1), ("infra", None)]) == "doc"
+    assert local_check.choose_base([("dev", 2), ("doc", 2)]) == "dev"
+    assert local_check.choose_base([("dev", None)]) is None
+
+
+def test_base_branch_follows_the_branch_the_work_started_from(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "dev")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "a.txt").write_text("a", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "a")
+    _git(repo, "checkout", "-q", "-b", "doc")
+    for i in range(3):
+        (repo / f"d{i}.md").write_text(str(i), encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-q", "-m", f"d{i}")
+    _git(repo, "update-ref", "refs/remotes/origin/dev", "dev")
+    _git(repo, "update-ref", "refs/remotes/origin/doc", "doc")
+    _git(repo, "checkout", "-q", "-b", "doc-work")
+    (repo / "new.md").write_text("n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "n")
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert local_check.base_branch(repo, "origin", head) == "doc"
+    assert local_check.base_branch(repo, "origin", head, explicit="dev") == "dev"
+    _git(repo, "checkout", "-q", "dev")
+    dev_head = _git(repo, "rev-parse", "HEAD").strip()
+    assert local_check.base_branch(repo, "origin", dev_head) == "dev"
+
+
+def test_branch_without_harness_rules_skips_docker_but_agent_branch_does_not(team):
+    work, calls = team
+    _git(work, "checkout", "-q", "--orphan", "old-doc")
+    _git(work, "rm", "-rq", "--cached", ".")
+    for p in list(work.iterdir()):
+        if p.name != ".git":
+            import shutil
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    (work / "README.md").write_text("doc\n")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "doc")
+    _git(work, "update-ref", "refs/remotes/origin/dev", "HEAD~0")
+    head = _git(work, "rev-parse", "HEAD").strip()
+    out = local_check.run(local_check.Target(work, head, "doc-work", "origin/dev"))
+    assert out.ok and calls == [] and "Docker 검사는 건너뛴다" in out.lines[-1]
+    assert not local_check.has_harness_rules(work, head)
+    assert local_check.has_harness_rules(work, "dev")
+
+
+def test_branch_override_and_removed_rules_do_not_skip(team):
+    work, calls = team
+    _git(work, "config", "branch.feat.harnessBase", "doc")
+    head = _git(work, "rev-parse", "HEAD").strip()
+    assert local_check.base_branch(work, "origin", head, branch="feat") == "doc"
+    assert local_check.base_branch(work, "origin", head, explicit="dev", branch="feat") == "dev"
+    _git(work, "rm", "-q", "harness/AGENTS.md")
+    _git(work, "commit", "-qm", "drop rules")
+    head = _git(work, "rev-parse", "HEAD").strip()
+    local_check.run(local_check.Target(work, head, "feat", "origin/dev"))
+    assert calls, "기준 브랜치에 규칙 파일이 있으면 지운 커밋도 Docker 검사를 돈다"

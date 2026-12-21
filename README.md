@@ -91,9 +91,12 @@
 | 5 | 바뀐 폴더의 테스트 | Docker |
 | 6 | 에이전트 테스트 선행 실패·최종 통과 | Docker |
 
-1. **기준은 dev와의 갈림점**
-   - `origin/dev`와 올리는 커밋의 갈림점(merge-base)부터 바뀐 파일로 범위를 정한다.
-   - 기준 브랜치는 `git config harness.baseBranch <이름>`으로 바꿀 수 있다. 검사 전에 `git fetch origin`으로 dev를 최신으로 받아 둔다.
+1. **기준은 작업을 시작한 브랜치와의 갈림점**
+   - `origin/dev`, `origin/doc`, `origin/infra` 가운데 올리는 커밋과 가장 가까운 브랜치(올리는 커밋에만 있는 커밋이 가장 적은 브랜치)를 고르고, 그 갈림점(merge-base)부터 바뀐 파일로 범위를 정한다.
+   - 수가 같으면 `git config harness.baseBranch`(기본 dev)를 먼저 고른다. 후보는 `git config harness.baseBranches "dev doc infra"`로 바꾼다.
+   - 어림이 틀리는 브랜치(예: doc의 커밋을 dev로 옮기는 브랜치)는 `git config branch.<브랜치 이름>.harnessBase dev`로 기준을 정해 둔다. `precheck.py --base <이름>`은 한 번만 정한다.
+   - 하네스 규칙 파일이 없는 커밋은 기준 브랜치에도 그 파일이 없을 때만(dev를 아직 받지 않은 doc, infra 브랜치) 비밀값 점검과 역할 폴더 확인만 하고 Docker 검사를 건너뛴다.
+   - 검사 전에 `git fetch origin`으로 기준 브랜치들을 최신으로 받아 둔다.
 2. **바뀐 폴더로 묶음을 고르고, 묶음 안은 전부 돌림**
    - 바뀐 파일이 속한 묶음의 테스트를 전부 돌린다. 한 파일을 고쳐도 그 파일을 불러 쓰는 다른 곳이 깨질 수 있어서다.
    - 추천 API: `web/recommendation_api`, `web/monitoring`과 불러 쓰는 `data-pipeline`, `ml`, `libs`
@@ -148,10 +151,11 @@
    - 담당자 PC에서 그 커밋을 받은 뒤 `python $HARNESS_HOME/precheck.py --mark`를 돌리고, PR 검사 화면에서 다시 실행(Re-run)을 누른다.
 4. **역할 폴더 확인 워크플로**
    - 팀 저장소의 "역할 폴더 확인" 워크플로(`harness/templates/harness-scope.yml`을 복사)가 push 직전 검사와 같은 판정(2장 3번)을 PR 작성자 계정으로 한 번 더 돈다.
-   - 태스크 번호는 PR 브랜치 이름에서 먼저 찾고, 없으면 커밋 메시지와 PR 제목에서 찾는다.
-   - 에이전트 브랜치(`agent/`) PR은 push 직전 검사처럼 태스크의 '고칠 폴더'가 있으면 그 폴더만, 없으면 역할 폴더만 허용한다.
-   - 워크플로는 이 하네스 저장소를 받아 `harness/scope_check.py`를 돌린다. PR 코드는 받지도 실행하지도 않는다.
-   - Plane은 저장소 비밀값 `PLANE_API_KEY`와 저장소 변수(`PLANE_BASE_URL`, `PLANE_WORKSPACE`, `PLANE_PROJECT_ID`, `PLANE_PROJECT_IDENTIFIER`)가 있을 때만 읽는다. 없으면 역할 폴더와 공용 폴더만 허용하고 결과에 적는다.
+   - 담당 밖 폴더는 Plane 대신 PR 본문의 `고칠 폴더: ml/serving` 줄(여러 개면 쉼표)로 허용한다. 팀 저장소는 공개 저장소라 워크플로에 Plane 키를 두지 않는다.
+   - 그 줄이 정당한지는 CODEOWNERS로 자동 지정되는 그 폴더 담당 리뷰어가 본다.
+   - 담당 밖 폴더를 고친 태스크라면 PR 본문에 태스크의 '고칠 폴더' 칸과 같은 줄을 적는다. Hermes가 만드는 PR은 이 줄을 저절로 넣는다.
+   - 에이전트 브랜치(`agent/`) PR은 push 직전 검사처럼 고칠 폴더 줄이 있으면 그 폴더만, 없으면 역할 폴더만 허용한다.
+   - 워크플로는 이 하네스 저장소를 받아 `harness/scope_check.py`를 돌린다. PR 코드는 실행하지 않는다.
 5. **PR 확인은 표시로만 쓴다**
    - 브랜치 규칙(필수 상태 검사, 필수 리뷰)은 켜지 않는다. 두 워크플로의 실패는 PR 화면에 표시만 되고 병합을 막지 않는다.
    - 검토자는 실패 표시를 보고 병합 전에 이유를 확인한다.
@@ -394,19 +398,14 @@ hermes cron create "every 30m" --name "팀 규칙 변경 알림" --no-agent --sc
 
 ## 10. PR 확인 워크플로를 처음 들일 때
 
-**두 워크플로는 표시로만 쓰고, main에 들어간 뒤부터 돈다**
+**두 워크플로는 표시로만 쓰고, dev에 들어가면 dev로 가는 PR부터 돈다**
 
 1. **모든 팀원 PC 설치 확인**
    - 팀원마다 `setup_check.py`에 실패가 없는지 확인한다.
 2. **묶음마다 한 번 통과**
    - 상점 웹, 추천 API, 데이터 묶음이 실제 PR에서 각각 한 번 이상 거짓 실패 없이 통과했는지 본다.
-3. **역할 폴더 확인이 Plane을 읽게 하기(PM이 한다)**
-   - PowerShell에서 `gh secret set PLANE_API_KEY --repo encore-ai-campus/MLO01-FINAL-5TEAM`을 실행하고, 입력 창에 키를 붙여 넣는다. 키는 명령 줄, 채팅, 문서에 적지 않는다.
-   - Plane 위치 값은 비밀이 아니므로 저장소 변수로 넣는다: `gh variable set PLANE_BASE_URL --repo encore-ai-campus/MLO01-FINAL-5TEAM`처럼 `PLANE_BASE_URL`, `PLANE_WORKSPACE`, `PLANE_PROJECT_ID`, `PLANE_PROJECT_IDENTIFIER` 네 개를 넣는다(값은 팀 설정 파일 `team.json`의 `plane` 절과 같다).
-   - 하나라도 없으면 워크플로는 Plane을 읽지 않고 역할 폴더와 공용 폴더만 허용하며, 결과에 그 사실을 적는다.
-   - 키는 기본 브랜치의 워크플로만 쓴다. PR 코드는 받지도 실행하지도 않으므로, 포크에서 온 PR도 키에 닿지 못한다.
-4. **처음 들어올 때 주의**
-   - "하네스 통과 확인"과 "역할 폴더 확인"은 PR의 기준 브랜치가 아니라 저장소 기본 브랜치(main)에 있는 워크플로로 돈다.
-   - 그래서 dev에 병합한 뒤 dev를 main으로 옮겨야 dev로 가는 PR에서도 돌기 시작한다.
+3. **처음 들어올 때 주의**
+   - "하네스 통과 확인"과 "역할 폴더 확인"은 PR에 들어 있는 워크플로 파일로 돈다(`pull_request`). dev로 가는 PR은 dev의 판으로 돌고, 워크플로를 고치면 다음 PR부터 바로 적용된다.
+   - doc, infra처럼 dev와 main이 아닌 브랜치로 가는 PR에는 돌지 않는다.
    - 예전 검사 이름("하네스 검사", "폴더 테스트", "에이전트 규칙 검사", "에이전트 테스트 선행 실패 확인")이 필수 상태 검사로 올라가 있으면 내린다. 그 워크플로는 없어졌으므로 PR이 끝없이 기다린다.
    - 팀 저장소에서 검사 도구를 지우기 전에 팀원 모두가 새 훅을 다시 설치한다. 예전 훅은 저장소 안의 스크립트가 없으면 점검 없이 push를 통과시킨다.

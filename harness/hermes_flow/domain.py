@@ -368,8 +368,11 @@ def pr_body(task: Task, approver: str, approved_at: datetime, check_line: str, s
             report: str = "") -> str:
     sections = parse_sections(task.description_html)
     criteria = sections.get("완료 기준")
-    lines = [f"Plane 태스크: {task.ref} {task.name}", "",
-             "## 담당자 승인", f"- 승인한 담당자: {approver}", f"- 승인 시각: {approved_at.strftime('%Y-%m-%d %H:%M')}",
+    lines = [f"Plane 태스크: {task.ref} {task.name}"]
+    folders = scope_of(sections)
+    if folders:  # PR 확인 워크플로는 Plane 대신 이 줄로 담당 밖 폴더를 허용한다
+        lines.append(f"고칠 폴더: {', '.join(folders)}")
+    lines += ["", "## 담당자 승인", f"- 승인한 담당자: {approver}", f"- 승인 시각: {approved_at.strftime('%Y-%m-%d %H:%M')}",
              f"- 승인한 커밋: {commit[:12] or '알 수 없음'}", "",
              "## 검사 결과", f"- {check_line or '미리 검사 통과'}", "",
              "## 완료 기준"]
