@@ -725,3 +725,21 @@ def test_installer_keeps_buttons_open_long_enough():
     assert install.CLARIFY_TIMEOUT >= 600
     assert '"agent.clarify_timeout"' in inspect.getsource(install)
     assert "30분이 지나거나" in install.SOUL_TEMPLATE.read_text(encoding="utf-8")
+
+
+def test_flow_in_progress_task_can_be_started_by_hand_but_not_automatically():
+    flow, _plane, git, store = make_flow([task(1, state_id="started")])
+    lines = flow.candidates()
+    assert "1. **T-1** 태스크1 (Plane에서 진행 중)" in lines
+    flow.handle("자동 켜기 2시간", "1")
+    assert flow.auto_pick() == []  # 사람이 하고 있을 수 있어 자동으로는 고르지 않는다
+    assert "이미 시작했거나" in flow.auto_start("T-1")[0]
+    assert "시작했다" in flow.handle("1 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls
+    assert not any("T-1" in ln for ln in flow.candidates())  # 이 PC에서 처리 중이면 후보에서 빠진다
+    assert "이미 이 PC에서" in flow.start(("T-1",))[0]
+
+
+def test_flow_finished_task_still_refused():
+    flow, _plane, _git, _store = make_flow([task(1, state_id="done")])
+    assert flow.candidates() == []
+    assert "이미 끝난 태스크다" in flow.start(("T-1",))[0]

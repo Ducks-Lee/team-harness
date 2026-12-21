@@ -18,7 +18,8 @@ from pathlib import Path
 from harness.hermes_flow import domain as d
 from harness.hermes_flow.settings import Settings
 
-STARTABLE_GROUPS = {"backlog", "unstarted"}
+STARTABLE_GROUPS = {"backlog", "unstarted"}  # 자동 시작이 고르는 상태
+MANUAL_GROUPS = STARTABLE_GROUPS | {"started"}  # 담당자가 직접 시작할 수 있는 상태(In Progress 포함)
 FINISHED_GROUPS = {"completed", "cancelled"}
 
 
@@ -89,7 +90,9 @@ class Flow:
         tasks = self.plane.cycle_items(cycle["id"])
         me, agent = self.s.member.plane_user_id, self.label("agent")
         problems = {t.id: self.prereq_problems(t) for t in tasks if me in t.assignees and agent in t.labels}
-        ready, held = d.pick_candidates(tasks, me, agent, self.state_ids(STARTABLE_GROUPS), problems)
+        busy = {r.ref for r in self.running(self.store.read())}  # 이 PC에서 처리 중인 태스크는 후보에서 뺀다
+        tasks = [t for t in tasks if t.ref not in busy]
+        ready, held = d.pick_candidates(tasks, me, agent, self.state_ids(MANUAL_GROUPS), problems)
         return ready, held, ""
 
     def candidates(self, hint: bool = False) -> list[str]:
@@ -98,7 +101,8 @@ class Flow:
             return [problem]
         with self.store.editing() as data:
             data["last_candidates"] = [t.ref for t in ready[:d.MAX_CANDIDATES]]
-        return d.candidate_lines(ready, held, self.s.role_folders, hint=hint)
+        return d.candidate_lines(ready, held, self.s.role_folders, hint=hint,
+                                 in_progress=self.state_ids({"started"}))
 
     # ---- 담당자 채널 명령 ----
 
@@ -153,8 +157,9 @@ class Flow:
             reasons.append("나에게 배정된 태스크가 아니다")
         if self.label("agent") not in task.labels:
             reasons.append("'에이전트 처리' 라벨이 없다")
-        if attempt == 1 and task.state_id not in self.state_ids(STARTABLE_GROUPS):
-            reasons.append("이미 시작했거나 끝난 태스크다")
+        allowed = STARTABLE_GROUPS if auto else MANUAL_GROUPS
+        if attempt == 1 and task.state_id not in self.state_ids(allowed):
+            reasons.append("이미 끝난 태스크다" if not auto else "이미 시작했거나 끝난 태스크다")
         reasons += d.template_problems(sections) + self.prereq_problems(task)
         with self.store.editing() as data:
             if auto and not d.auto_active(data["auto"], self.now()):  # Plane을 읽는 동안 꺼졌을 수 있다
@@ -388,7 +393,8 @@ class Flow:
         ready, _held, problem = self._candidates()
         if problem:
             return []
-        task = d.pick_auto(ready, self.running(data), self.s.role_folders)
+        todo = self.state_ids(STARTABLE_GROUPS)  # In Progress는 사람이 하고 있을 수 있어 자동으로 고르지 않는다
+        task = d.pick_auto([t for t in ready if t.state_id in todo], self.running(data), self.s.role_folders)
         if not task:
             return []
         # 같은 출력이면 Hermes가 다시 부르지 않는다. 지난번에 고른 태스크가 아직 시작되지 않았으면 횟수를 붙여 출력을 바꾼다.

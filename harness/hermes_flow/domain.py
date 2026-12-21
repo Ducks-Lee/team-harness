@@ -179,7 +179,7 @@ def prereq_reasons(task: Task, open_blockers: list[str], linked_refs: set[str]) 
 def pick_candidates(tasks: list[Task], me: str, agent_label: str, startable_states: set[str],
                     prereq_problems: dict[str, list[str]]):
     """(시작할 수 있는 후보 전부를 순위대로, [(보류 태스크, 이유 목록)]). 알림은 앞 5개만 쓴다.
-    대상: 나에게 배정, '에이전트 처리' 라벨, 아직 시작하지 않은 상태."""
+    대상: 나에게 배정, '에이전트 처리' 라벨, 시작할 수 있는 상태(startable_states)."""
     mine = [t for t in tasks if me in t.assignees and agent_label in t.labels and t.state_id in startable_states]
     ready, held = [], []
     for task in sorted(mine, key=sort_key):
@@ -192,7 +192,7 @@ BUTTON_HINT = "버튼으로 시작하려면 내 봇 채널에서 봇을 멘션�
 
 
 def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_folders: tuple[str, ...] = (),
-                    limit: int = MAX_CANDIDATES, hint: bool = False) -> list[str]:
+                    limit: int = MAX_CANDIDATES, hint: bool = False, in_progress: set[str] = frozenset()) -> list[str]:
     if not ready and not held:
         return []
     # Discord는 표를 그리지 못하므로 제목과 들여쓴 목록으로 보낸다. 한 줄에 정보 하나씩 둔다.
@@ -204,7 +204,8 @@ def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_
         due = task.target_date[5:10] if task.target_date else "없음"
         written = scope_of(sections)
         scope = ", ".join(written) if written else ", ".join(role_folders) + "(역할 폴더)"
-        lines.append(f"{i}. **{task.ref}** {task.name}")
+        mark = " (Plane에서 진행 중)" if task.state_id in in_progress else ""
+        lines.append(f"{i}. **{task.ref}** {task.name}{mark}")
         lines.append(f"   - 마감 {due} · 완료 기준 {len(sections.get('완료 기준'))}개 · 고칠 폴더 {scope}")
     if not ready:
         lines.append("✅ 지금 시작할 수 있는 후보가 없다.")
