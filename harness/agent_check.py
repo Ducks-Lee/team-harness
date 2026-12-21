@@ -65,6 +65,8 @@ RED_GROUPS = (
     # 이 폴더들에는 기존 시험이 없어, 역할이 common뿐인 사람의 완료 기준 테스트는 libs/tests, scripts/tests 등에 둔다.
     ("data", "libs/", "", ("", "data-pipeline")),
     ("data", "scripts/", "", ("", "data-pipeline")),
+    # 검증·시연 절차 폴더. 판정 스크립트 시험(test_judge.py)은 같은 폴더의 judge.py를 불러온다.
+    ("data", "verification/", "", ("",)),
     # 상점 웹. Django 테스트는 pytest-django로, 화면 JavaScript 테스트는 Node로 돈다.
     # 이 묶음만 시험용 PostgreSQL이 붙은 작업(agent-red-store)에서 돌린다.
     ("store", "web/store/", "web", ("web",)),

@@ -340,6 +340,17 @@ def test_libs_and_scripts_tests_have_a_run_group_with_repo_root_on_the_path():
         assert run["cwd"] == "" and "" in run["pythonpath"]
 
 
+def test_verification_judge_tests_have_a_run_group():
+    plan = red_plan(["verification/MLO-1/test_judge.py"])
+    assert plan["unsupported"] == [] and plan["groups"] == ["data"]
+
+
+def test_every_member_can_change_the_verification_folder():
+    roles = json.loads((Path(__file__).resolve().parents[1] / "roles.json").read_text(encoding="utf-8"))
+    assert "verification" in roles["roles"]["common"]
+    assert all("common" in owned for owned in roles["members"].values())
+
+
 def test_source_case_keys_for_python_and_node():
     py = ("def test_a(): pass\n\ndef helper(): pass\n\nclass TestC:\n    def test_b(self): pass\n"
           "    def other(self): pass\n")
