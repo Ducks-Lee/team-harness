@@ -13,7 +13,7 @@ SCOPE_SECTIONS = ("고칠 폴더", "손댈 범위")  # 손댈 범위는 예전 �
 TARGETS = ("cluster", "storage_vm", "training_ec2")
 TARGET_NAMES = {"cluster": "클러스터", "storage_vm": "저장소 가상 머신", "training_ec2": "학습용 EC2"}
 MAX_PARALLEL = 3
-MAX_CANDIDATES = 5
+MAX_CANDIDATES = 4  # Discord 선택 버튼이 4개까지라 후보도 4개까지 보인다
 MAX_RESERVATION_HOURS = 8
 HEARTBEAT_STALE_MINUTES = 15
 SHARED_PREFIXES = ("[예약]", "[생존 신호]")  # Plane 공용 기록 항목 이름의 머리
@@ -188,8 +188,11 @@ def pick_candidates(tasks: list[Task], me: str, agent_label: str, startable_stat
     return ready, held
 
 
+BUTTON_HINT = "버튼으로 시작하려면 내 봇 채널에서 봇을 멘션하고 `후보`라고 보낸다."
+
+
 def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_folders: tuple[str, ...] = (),
-                    limit: int = MAX_CANDIDATES) -> list[str]:
+                    limit: int = MAX_CANDIDATES, hint: bool = False) -> list[str]:
     if not ready and not held:
         return []
     # Discord는 표를 그리지 못하므로 제목과 들여쓴 목록으로 보낸다. 한 줄에 정보 하나씩 둔다.
@@ -210,6 +213,8 @@ def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_
     for task, reasons in held:
         lines.append(f"- **{task.ref}** {task.name}")
         lines += [f"  - {r}" for r in reasons]
+    if hint and ready:
+        lines += ["", BUTTON_HINT]
     return lines
 
 

@@ -30,7 +30,7 @@ from harness.hermes_flow import settings as cfg
 
 CLI = ROOT / "harness" / "hermes_flow" / "cli.py"
 SOUL_TEMPLATE = ROOT / "harness" / "hermes_flow" / "SOUL.template.md"
-SCRIPTS = {"team_candidates.py": "candidates", "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
+SCRIPTS = {"team_candidates.py": ("candidates", "--notice"), "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
            "team_autopick.py": "auto-pick", "team_pull_harness.py": "pull-harness"}
 
 
@@ -60,10 +60,11 @@ def plan_soul(template: str, member: cfg.Member, harness_home: Path, base_branch
             .replace("{HARNESS}", harness_home.as_posix()).replace("{CODER}", coder))
 
 
-def plan_script(cli: Path, command: str) -> str:
+def plan_script(cli: Path, command) -> str:
+    args = ", ".join(repr(a) for a in ((command,) if isinstance(command, str) else command))
     return ("# 하네스 설치 스크립트가 만든 파일이다. 하네스 저장소를 옮기면 설치를 다시 실행한다.\n"
             "import subprocess\nimport sys\n\n"
-            f"sys.exit(subprocess.call([sys.executable, {str(cli)!r}, {command!r}]))\n")
+            f"sys.exit(subprocess.call([sys.executable, {str(cli)!r}, {args}]))\n")
 
 
 def plan_cron(member: cfg.Member) -> list[dict]:

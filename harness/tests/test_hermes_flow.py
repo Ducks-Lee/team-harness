@@ -77,9 +77,9 @@ def test_prereq_reasons_open_and_unlinked():
 
 def test_candidate_lines_limit_scope_and_empty():
     ready, _ = d.pick_candidates([task(i) for i in range(1, 8)], "me", "agent", {"todo"}, {})
-    assert len(ready) == 7  # 순위 전체. 알림에서만 5개로 자른다
+    assert len(ready) == 7  # 순위 전체. 알림에서만 4개로 자른다
     lines = d.candidate_lines(ready, [], ("web", "libs"))
-    assert len(lines) == 3 + 5 * 2 and lines[3] == "1. **T-1** 태스크1" and "마감 12-24" in lines[4]
+    assert len(lines) == 3 + 4 * 2 and lines[3] == "1. **T-1** 태스크1" and "마감 12-24" in lines[4]
     assert "고칠 폴더 web/recommendation_api/main.py" in lines[4]
     blank = task(9, description_html=GOOD.split("<h2>손댈 범위")[0])
     assert "고칠 폴더 web, libs(역할 폴더)" in d.candidate_lines([blank], [], ("web", "libs"))[4]
@@ -707,3 +707,13 @@ def test_relation_ids_reads_plane_objects_and_plain_ids():
     from harness.hermes_flow.plane import relation_ids
     got = relation_ids([{"project_id": "p", "issue_id": "a"}, "b", {"project_id": "p"}, None])
     assert got == ["a", "b"]
+
+
+def test_candidate_notice_adds_button_hint_and_script_passes_flag():
+    ready, _ = d.pick_candidates([task(1)], "me", "agent", {"todo"}, {})
+    assert d.candidate_lines(ready, [], hint=True)[-1] == d.BUTTON_HINT
+    assert d.BUTTON_HINT not in d.candidate_lines(ready, [])
+    assert d.BUTTON_HINT not in d.candidate_lines([], [(task(2), ["x"])], hint=True)
+    from harness.hermes_flow import install
+    text = install.plan_script(Path("C:/h/cli.py"), install.SCRIPTS["team_candidates.py"])
+    assert "'candidates', '--notice'" in text

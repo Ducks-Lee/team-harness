@@ -50,7 +50,8 @@ def session_actor() -> str:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="담당자 PC의 Hermes 태스크 흐름")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("candidates")
+    c = sub.add_parser("candidates")
+    c.add_argument("--notice", action="store_true", help="아침 알림용: 버튼으로 시작하는 방법을 덧붙인다")
     h = sub.add_parser("handle")
     h.add_argument("text")
     h.add_argument("--by", default="", help="말한 사람의 Discord 사용자 ID")
@@ -99,7 +100,7 @@ def pull_own_harness() -> list[str]:
 
 def run(args: argparse.Namespace, flow: Flow) -> list[str]:
     if args.cmd == "candidates":
-        return flow.candidates()
+        return flow.candidates(hint=args.notice)
     if args.cmd == "handle":
         return flow.handle(args.text, args.by, session_actor())
     if args.cmd == "approve":

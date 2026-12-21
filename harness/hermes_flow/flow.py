@@ -92,13 +92,13 @@ class Flow:
         ready, held = d.pick_candidates(tasks, me, agent, self.state_ids(STARTABLE_GROUPS), problems)
         return ready, held, ""
 
-    def candidates(self) -> list[str]:
+    def candidates(self, hint: bool = False) -> list[str]:
         ready, held, problem = self._candidates()
         if problem:
             return [problem]
         with self.store.editing() as data:
             data["last_candidates"] = [t.ref for t in ready[:d.MAX_CANDIDATES]]
-        return d.candidate_lines(ready, held, self.s.role_folders)
+        return d.candidate_lines(ready, held, self.s.role_folders, hint=hint)
 
     # ---- 담당자 채널 명령 ----
 
