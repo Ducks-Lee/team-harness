@@ -763,6 +763,7 @@ def test_install_env_raises_command_timeout():
     m = Member("me-login", "나", "1", "10", "me")
     env = install.plan_env("DISCORD_BOT_TOKEN=keep\nTERMINAL_MAX_FOREGROUND_TIMEOUT=600\n", m, "9")
     assert "TERMINAL_MAX_FOREGROUND_TIMEOUT=3600" in env and "=600\n" not in env and "DISCORD_BOT_TOKEN=keep" in env
+    assert "TERMINAL_TIMEOUT=1800" in env
 
 
 def test_locale_overlay_keys_exist_in_hermes_shape():
