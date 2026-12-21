@@ -105,6 +105,8 @@ def base_branch(repo: Path, remote: str, head: str, explicit: str | None = None,
     first = git(repo, "config", "--get", "harness.baseBranch", check=False).strip() or "dev"
     extra = git(repo, "config", "--get", "harness.baseBranches", check=False).split() or list(BASE_CANDIDATES)
     names = list(dict.fromkeys([first, *extra]))
+    if branch in names:  # dev, doc, infra에 바로 올리면 그 브랜치가 기준이다
+        return branch
     counts = []
     for name in names:
         ref = f"{remote}/{name}"
@@ -179,6 +181,7 @@ class Outcome:
     lines: list[str] = field(default_factory=list)
     reused: bool = False
     key: dict = field(default_factory=dict)
+    partial: bool = False  # Docker 검사를 건너뛰었다(하네스가 아직 없는 브랜치). 통과 표시를 붙이지 않는다
 
 
 def make_key(target: Target, merge_base: str, login: str | None) -> dict:
@@ -347,7 +350,7 @@ def run(target: Target, use_cache: bool = True) -> Outcome:
             and not has_harness_rules(target.repo, base_sha)):
         return Outcome(True, [*notes, f"이 커밋({target.head[:12]})과 기준 {target.base_ref}에는 하네스 규칙 파일(harness/AGENTS.md)이 없다. "
                                       "dev가 아직 병합되지 않은 브랜치이므로 비밀값 점검과 역할 폴더 확인만 하고 Docker 검사는 건너뛴다."],
-                       False, key)
+                       False, key, partial=True)
     if use_cache and local_plan.find_reusable(load_records(target.repo), key):
         return Outcome(True, [f"같은 커밋의 통과 기록이 있어 검사를 다시 돌리지 않았다({target.head[:12]})", *notes], True, key)
     scope = local_plan.decide_scope(changed_files(target.repo, merge_base, target.head))

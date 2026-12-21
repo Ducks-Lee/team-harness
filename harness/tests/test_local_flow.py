@@ -153,7 +153,7 @@ def team(tmp_path, monkeypatch):
     _git(work, "remote", "add", "origin", str(remote))
     (work / "a.txt").write_text("1\n")
     (work / "harness").mkdir()
-    (work / "harness" / "AGENTS.md").write_text("# 규칙\n")
+    (work / "harness" / "AGENTS.md").write_text("# 규칙\n", encoding="utf-8")
     _git(work, "add", "-A")
     _git(work, "commit", "-qm", "init")
     _git(work, "push", "-q", "origin", "dev")
@@ -404,7 +404,7 @@ def test_branch_without_harness_rules_skips_docker_but_agent_branch_does_not(tea
     _git(work, "update-ref", "refs/remotes/origin/dev", "HEAD~0")
     head = _git(work, "rev-parse", "HEAD").strip()
     out = local_check.run(local_check.Target(work, head, "doc-work", "origin/dev"))
-    assert out.ok and calls == [] and "Docker 검사는 건너뛴다" in out.lines[-1]
+    assert out.ok and out.partial and calls == [] and "Docker 검사는 건너뛴다" in out.lines[-1]
     assert not local_check.has_harness_rules(work, head)
     assert local_check.has_harness_rules(work, "dev")
 
@@ -420,3 +420,16 @@ def test_branch_override_and_removed_rules_do_not_skip(team):
     head = _git(work, "rev-parse", "HEAD").strip()
     local_check.run(local_check.Target(work, head, "feat", "origin/dev"))
     assert calls, "기준 브랜치에 규칙 파일이 있으면 지운 커밋도 Docker 검사를 돈다"
+
+
+def test_precheck_main_runs_and_pushing_to_a_base_branch_uses_it(team, monkeypatch, capsys):
+    import precheck
+    work, calls = team
+    monkeypatch.setattr(precheck, "secret_check", lambda *a: 0)
+    assert precheck.main(["--repo", str(work), "--no-cache"]) == 0
+    assert "기준 origin/dev" in capsys.readouterr().out
+    head = _git(work, "rev-parse", "HEAD").strip()
+    assert local_check.base_branch(work, "origin", head, branch="dev") == "dev"
+    _git(work, "update-ref", "refs/remotes/origin/doc", head)
+    assert local_check.base_branch(work, "origin", head, branch="dev") == "dev"
+    assert local_check.base_branch(work, "origin", head) == "doc"

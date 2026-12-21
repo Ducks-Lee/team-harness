@@ -52,8 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         print("남은 통과 표시 없음" if not results else "")
         return 0 if all(ok for ok, _ in results) else 1
     head = local_check.git(repo, "rev-parse", "HEAD").strip()
-    base = local_check.base_branch(repo, args.remote, head, args.base, branch if branch != "HEAD" else None)
     branch = local_check.git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    base = local_check.base_branch(repo, args.remote, head, args.base, branch if branch != "HEAD" else None)
     if not local_check.is_clean(repo):
         print("[주의] 커밋하지 않은 변경이 있다. 검사는 마지막 커밋만 보고, 이 결과는 push 때 다시 쓰지 않는다.")
     branch_name = branch if branch != "HEAD" else None
@@ -63,6 +63,9 @@ def main(argv: list[str] | None = None) -> int:
                                                  f"{args.remote}/{base}", args.quality_change), use_cache=not args.no_cache)
     print("\n".join(outcome.lines))
     if not outcome.ok:
+        return 1
+    if args.mark and outcome.partial:
+        print("Docker 검사를 건너뛴 커밋이라 통과 표시를 붙이지 않는다.")
         return 1
     if args.mark:
         url = local_check.git(repo, "remote", "get-url", args.remote).strip()

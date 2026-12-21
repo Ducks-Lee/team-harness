@@ -89,6 +89,14 @@ def gh_pages(path: str) -> list:
     return [x for page in json.loads(out.stdout) for x in page]
 
 
+def pr_body(repo: str, number: str) -> str:
+    out = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}", "--jq", ".body // \"\""], check=False,
+                         capture_output=True, text=True, encoding="utf-8")
+    if out.returncode != 0:
+        raise RuntimeError(f"GitHub API 오류(PR 본문): {out.stderr.strip()[-300:]}")
+    return out.stdout
+
+
 def finish(ok: bool, lines: list[str]) -> int:
     with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as fh:
         fh.write("## 역할 폴더 확인\n\n" + "\n".join(f"- {line}" for line in lines) + "\n")
@@ -115,7 +123,13 @@ def main(argv=None) -> int:
             if path and path not in changed:
                 changed.append(path)
     roles = json.loads(ROLES_FILE.read_text(encoding="utf-8"))
-    return finish(*judge(changed, env.get("PR_AUTHOR", ""), roles, env.get("HEAD_REF", ""), env.get("PR_BODY", "")))
+    body = env.get("PR_BODY")
+    if body is None:  # PR_BODY를 넘기지 않는 옛 워크플로 사본
+        try:
+            body = pr_body(repo, number)
+        except RuntimeError as err:
+            return finish(False, [f"{err}. 잠시 뒤 다시 실행(Re-run)을 누른다."])
+    return finish(*judge(changed, env.get("PR_AUTHOR", ""), roles, env.get("HEAD_REF", ""), body))
 
 
 if __name__ == "__main__":

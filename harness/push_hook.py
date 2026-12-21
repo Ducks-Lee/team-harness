@@ -59,7 +59,8 @@ def main(argv: list[str] | None = None, stdin_text: str | None = None) -> int:
         if not outcome.ok:
             print("[하네스] push를 중단했다. 고친 뒤 `python <하네스>/precheck.py`로 먼저 확인할 수 있다.", file=sys.stderr)
             return 1
-        passed.append(sha)
+        if not outcome.partial:
+            passed.append(sha)
     _queue_marks(repo, remote_url, passed, quality)
     return 0
 
