@@ -30,6 +30,11 @@ from harness.hermes_flow import settings as cfg
 
 CLI = ROOT / "harness" / "hermes_flow" / "cli.py"
 CLARIFY_TIMEOUT = 1800  # 승인·시작 버튼을 30분 띄워 둔다(Hermes 기본 90초는 자리를 비우면 놓친다)
+CONFIG = (  # (설정 이름, 값, 실패 때 보일 이름)
+    ("agent.clarify_timeout", str(CLARIFY_TIMEOUT), "버튼 대기 시간 설정"),
+    ("display.language", "ko", "안내 문구 한국어 설정"),  # 버튼 질문, 종료·재시작 알림을 한국어로
+    ("display.platforms.discord.tool_progress", "off", "도구 실행 표시 끄기"),  # 채널에 명령 줄이 쌓이지 않게
+)
 SOUL_TEMPLATE = ROOT / "harness" / "hermes_flow" / "SOUL.template.md"
 SCRIPTS = {"team_candidates.py": ("candidates", "--notice"), "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
            "team_autopick.py": "auto-pick", "team_pull_harness.py": "pull-harness"}
@@ -259,9 +264,10 @@ def main(argv: list[str] | None = None) -> int:
         inst.write(home / "scripts" / name, plan_script(CLI, command))
 
     failed = []
-    rc, _ = inst.run(["config", "set", "agent.clarify_timeout", str(CLARIFY_TIMEOUT)])
-    if rc != 0:
-        failed.append("버튼 대기 시간 설정")
+    for key, value, label in CONFIG:
+        rc, _ = inst.run(["config", "set", key, value])
+        if rc != 0:
+            failed.append(label)
     mcp_list = inst.existing(["mcp", "list"])
     if mcp_registered(mcp_list) and mcp_disabled(mcp_list):
         inst.run(["mcp", "enable", "plane"])

@@ -723,7 +723,10 @@ def test_installer_keeps_buttons_open_long_enough():
     import inspect
     from harness.hermes_flow import install
     assert install.CLARIFY_TIMEOUT >= 600
-    assert '"agent.clarify_timeout"' in inspect.getsource(install)
+    keys = {k: v for k, v, _ in install.CONFIG}
+    assert keys["agent.clarify_timeout"] == "1800" and keys["display.language"] == "ko"
+    assert keys["display.platforms.discord.tool_progress"] == "off"
+    assert "for key, value, label in CONFIG" in inspect.getsource(install)
     assert "30분이 지나거나" in install.SOUL_TEMPLATE.read_text(encoding="utf-8")
 
 
