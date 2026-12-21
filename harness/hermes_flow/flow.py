@@ -101,6 +101,7 @@ class Flow:
             return [problem]
         with self.store.editing() as data:
             data["last_candidates"] = [t.ref for t in ready[:d.MAX_CANDIDATES]]
+            data["candidate_codes"] = {d.task_code(t): t.ref for t in ready + [t for t, _ in held]}
         return d.candidate_lines(ready, held, self.s.role_folders, hint=hint,
                                  in_progress=self.state_ids({"started"}))
 
@@ -128,7 +129,7 @@ class Flow:
 
     def start(self, refs: tuple[str, ...]) -> list[str]:
         data = self.store.read()
-        resolved, problems = d.resolve_refs(refs, data["last_candidates"])
+        resolved, problems = d.resolve_refs(refs, data["last_candidates"], data.get("candidate_codes"))
         lines = list(problems)
         for ref in resolved:
             try:

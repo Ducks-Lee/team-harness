@@ -746,3 +746,13 @@ def test_flow_finished_task_still_refused():
     flow, _plane, _git, _store = make_flow([task(1, state_id="done")])
     assert flow.candidates() == []
     assert "이미 끝난 태스크다" in flow.start(("T-1",))[0]
+
+
+def test_candidates_show_task_code_and_start_by_code():
+    flow, _plane, git, store = make_flow([task(1, name="[6주-PM-01] [문서] 구성도 제출"), task(2, name="[시험] 코드 없음")])
+    lines = flow.candidates()
+    assert any(ln.endswith("**6주-PM-01** [문서] 구성도 제출") for ln in lines)
+    assert any("**T-2** [시험] 코드 없음" in ln for ln in lines)  # 코드가 없으면 Plane 번호
+    assert d.parse_command("6주-PM-01, T-2 시작").refs == ("6주-PM-01", "T-2")
+    assert "후보 목록에 7주-PM-09가 없다" in flow.handle("7주-PM-09 시작", "1")[0]
+    assert "시작했다" in flow.handle("6주-PM-01 시작", "1")[0] and ("worktree", "agent/t-1", "dev") in git.calls

@@ -205,14 +205,14 @@ def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_
         written = scope_of(sections)
         scope = ", ".join(written) if written else ", ".join(role_folders) + "(역할 폴더)"
         mark = " (Plane에서 진행 중)" if task.state_id in in_progress else ""
-        lines.append(f"{i}. **{task.ref}** {task.name}{mark}")
+        lines.append(f"{i}. **{task_code(task)}** {short_name(task)}{mark}")
         lines.append(f"   - 마감 {due} · 완료 기준 {len(sections.get('완료 기준'))}개 · 고칠 폴더 {scope}")
     if not ready:
         lines.append("✅ 지금 시작할 수 있는 후보가 없다.")
     if held:
         lines += ["", f"⏸ **보류 {len(held)}건** — 태스크를 고치면 후보가 된다"]
     for task, reasons in held:
-        lines.append(f"- **{task.ref}** {task.name}")
+        lines.append(f"- **{task_code(task)}** {short_name(task)}")
         lines += [f"  - {r}" for r in reasons]
     if hint and ready:
         lines += ["", BUTTON_HINT]
@@ -225,6 +225,19 @@ _REF = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 _AUTO_HOURS = re.compile(r"^자동\s*켜기(?:\s+(\d{1,2})\s*시간)?$")
 _AUTO_WINDOW = re.compile(r"^자동\s*켜기\s+(\d{1,2})\s*시\s*[–\-~]\s*(\d{1,2})\s*시$")
 _START = re.compile(r"^(.+?)\s*시작$")
+_CODE = re.compile(r"^\d+주-[가-힣A-Za-z]+-\d+$")  # 태스크 코드: 6주-PM-01
+_NAME_CODE = re.compile(r"^\s*\[(\d+주-[가-힣A-Za-z]+-\d+)\]\s*")
+
+
+def task_code(task: Task) -> str:
+    """태스크 이름 앞의 [6주-PM-01] 코드. 없으면 Plane 태스크 번호."""
+    m = _NAME_CODE.match(task.name)
+    return m.group(1) if m else task.ref
+
+
+def short_name(task: Task) -> str:
+    """코드를 뗀 태스크 이름."""
+    return _NAME_CODE.sub("", task.name, count=1)
 _APPROVE = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*승인$")
 _CHANGES = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*수정\s*요청\s*[:：]?\s*(.*)$")
 
@@ -252,16 +265,22 @@ def parse_command(text: str) -> Command:
     m = _START.match(s)
     if m:
         refs = tuple(p for p in re.split(r"[,\s]+", m.group(1)) if p)
-        if refs and all(p.isdigit() or _REF.match(p) for p in refs):
-            return Command("start", refs=tuple(p.upper() for p in refs))
+        if refs and all(p.isdigit() or _REF.match(p) or _CODE.match(p) for p in refs):
+            return Command("start", refs=tuple(p if _CODE.match(p) else p.upper() for p in refs))
     return Command("unknown")
 
 
-def resolve_refs(refs: tuple[str, ...], last_candidates: list[str]) -> tuple[list[str], list[str]]:
-    """번호는 마지막 후보 목록의 태스크 번호로 바꾼다. (태스크 번호들, 문제)."""
+def resolve_refs(refs: tuple[str, ...], last_candidates: list[str],
+                 codes: dict[str, str] | None = None) -> tuple[list[str], list[str]]:
+    """순번과 태스크 코드는 마지막 후보 목록의 태스크 번호로 바꾼다. (태스크 번호들, 문제)."""
     out, problems = [], []
     for ref in refs:
-        if ref.isdigit():
+        if _CODE.match(ref):
+            if ref in (codes or {}):
+                out.append(codes[ref])
+            else:
+                problems.append(f"후보 목록에 {ref}가 없다. 후보 목록을 다시 받는다")
+        elif ref.isdigit():
             i = int(ref)
             if 1 <= i <= len(last_candidates):
                 out.append(last_candidates[i - 1])
