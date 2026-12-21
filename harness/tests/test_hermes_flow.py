@@ -717,3 +717,11 @@ def test_candidate_notice_adds_button_hint_and_script_passes_flag():
     from harness.hermes_flow import install
     text = install.plan_script(Path("C:/h/cli.py"), install.SCRIPTS["team_candidates.py"])
     assert "'candidates', '--notice'" in text
+
+
+def test_installer_keeps_buttons_open_long_enough():
+    import inspect
+    from harness.hermes_flow import install
+    assert install.CLARIFY_TIMEOUT >= 600
+    assert '"agent.clarify_timeout"' in inspect.getsource(install)
+    assert "30분이 지나거나" in install.SOUL_TEMPLATE.read_text(encoding="utf-8")
