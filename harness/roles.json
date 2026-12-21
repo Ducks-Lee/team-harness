@@ -15,6 +15,10 @@
       "infra",
       "mlops"
     ],
+    "rules": [
+      "harness",
+      ".github"
+    ],
     "common": [
       "libs",
       "scripts",
@@ -36,6 +40,11 @@
     ],
     "seonghyeonjo2": [
       "infra",
+      "common"
+    ],
+    "Ducks-Lee": [
+      "data",
+      "rules",
       "common"
     ]
   },
