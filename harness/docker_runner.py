@@ -124,7 +124,8 @@ def export_commit(repo: Path, commit: str, dest: Path) -> Path:
 
 
 # 소스를 쓰기 가능한 자리로 복사하고 git 저장소로 만든다. 검사 도구가 `git ls-files`로 대상 파일을 고르기 때문이다.
-PREPARE = ("cp -r /ro /w && cd /w && git init -q && git add -A && "
+# 꺼낸 파일은 모두 커밋에 있던 것이므로 .gitignore에 걸려도 넣는다(-f). 빠지면 있는 파일을 없다고 판정한다.
+PREPARE = ("cp -r /ro /w && cd /w && git init -q && git add -A -f && "
            "git -c user.email=harness@local -c user.name=harness -c commit.gpgsign=false commit -qm snapshot && ")
 
 
