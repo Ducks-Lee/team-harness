@@ -694,3 +694,9 @@ def test_installer_plans_daily_harness_pull_to_member_channel():
     job = next(j for j in install.plan_cron(member) if j["name"] == "팀 하네스 받기")
     assert "team_pull_harness.py" in job["args"] and "discord:42" in job["args"]
     assert install.SCRIPTS["team_pull_harness.py"] == "pull-harness"
+
+
+def test_relation_ids_reads_plane_objects_and_plain_ids():
+    from harness.hermes_flow.plane import relation_ids
+    got = relation_ids([{"project_id": "p", "issue_id": "a"}, "b", {"project_id": "p"}, None])
+    assert got == ["a", "b"]

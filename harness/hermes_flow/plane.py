@@ -82,7 +82,7 @@ class PlaneClient:
 
     def blocked_by(self, item_id: str) -> list[str]:
         rel = self._call("GET", self.project + f"work-items/{item_id}/relations") or {}
-        return list(rel.get("blocked_by") or [])
+        return relation_ids(rel.get("blocked_by"))
 
     def labels(self) -> dict[str, str]:
         return {x["name"]: x["id"] for x in self._pages(self.project + "labels")}
@@ -127,3 +127,14 @@ def _ids(values) -> list[str]:
 
 def _esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def relation_ids(entries) -> list[str]:
+    """관계 목록 → 작업 항목 ID. Plane은 {"project_id", "issue_id"} 묶음으로 주고, 옛 응답은 ID 문자열이다."""
+    out = []
+    for e in entries or []:
+        if isinstance(e, dict):
+            e = e.get("issue_id") or e.get("id") or ""
+        if isinstance(e, str) and e:
+            out.append(e)
+    return out
