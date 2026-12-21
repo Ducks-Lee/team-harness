@@ -725,7 +725,7 @@ def test_installer_keeps_buttons_open_long_enough():
     assert install.CLARIFY_TIMEOUT >= 600
     keys = {k: v for k, v, _ in install.CONFIG}
     assert keys["agent.clarify_timeout"] == "1800" and keys["display.language"] == "ko"
-    assert keys["display.platforms.discord.tool_progress"] == "off"
+    assert keys["display.platforms.discord.tool_progress"] == "off" and keys["terminal.timeout"] == "1800"
     assert "for key, value, label in CONFIG" in inspect.getsource(install)
     assert "30분이 지나거나" in install.SOUL_TEMPLATE.read_text(encoding="utf-8")
 
@@ -763,7 +763,6 @@ def test_install_env_raises_command_timeout():
     m = Member("me-login", "나", "1", "10", "me")
     env = install.plan_env("DISCORD_BOT_TOKEN=keep\nTERMINAL_MAX_FOREGROUND_TIMEOUT=600\n", m, "9")
     assert "TERMINAL_MAX_FOREGROUND_TIMEOUT=3600" in env and "=600\n" not in env and "DISCORD_BOT_TOKEN=keep" in env
-    assert "TERMINAL_TIMEOUT=1800" in env
 
 
 def test_locale_overlay_keys_exist_in_hermes_shape():
