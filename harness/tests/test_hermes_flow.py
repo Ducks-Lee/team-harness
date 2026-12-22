@@ -777,3 +777,30 @@ def test_flow_messages_are_one_item_with_short_lines():
     out = flow.handle("1 시작", "1") if flow.candidates() else []
     assert len(out) == 1 and out[0].splitlines()[0].endswith("시작했습니다**")
     assert all(len(ln) < 120 for ln in out[0].splitlines())
+
+
+def test_remove_worktree_deletes_branch_merged_on_remote(tmp_path):
+    """병합 확인 뒤 정리: 원격 dev에서 병합된 브랜치는 로컬 origin/dev가 오래돼도 지운다."""
+    import subprocess
+
+    from harness.hermes_flow.gitops import GitOps
+
+    def git(cwd, *args):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    remote, repo, other = tmp_path / "remote.git", tmp_path / "repo", tmp_path / "other"
+    git(tmp_path, "init", "-q", "--bare", "-b", "dev", str(remote))
+    git(tmp_path, "clone", "-q", str(remote), str(repo))
+    git(repo, "config", "user.email", "t@t"), git(repo, "config", "user.name", "t")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "시작")
+    git(repo, "push", "-q", "origin", "dev")
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "agent/t-1", str(wt), "origin/dev")
+    git(wt, "commit", "-q", "--allow-empty", "-m", "작업")
+    git(wt, "push", "-q", "origin", "agent/t-1")
+    git(tmp_path, "clone", "-q", str(remote), str(other))  # 다른 곳에서 PR 병합
+    git(other, "config", "user.email", "t@t"), git(other, "config", "user.name", "t")
+    git(other, "merge", "-q", "--no-ff", "-m", "병합", "origin/agent/t-1")
+    git(other, "push", "-q", "origin", "dev")
+    assert GitOps(tmp_path).remove_worktree(repo, wt, "agent/t-1") == (True, True)
+    assert "agent/t-1" not in git(repo, "branch", "--list", "agent/t-1")

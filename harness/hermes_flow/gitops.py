@@ -63,6 +63,11 @@ class GitOps:
         if path.exists() and _run(["git", "worktree", "remove", str(path)], repo, check=False).returncode != 0:
             return False, False  # 다른 프로그램이 폴더를 쓰는 중일 수 있다. 다음에 다시 한다
         self.set_branch_scope(repo, branch, ())
+        # -d는 브랜치가 따라가는 원격 브랜치(origin/dev)에 병합됐는지 본다. 그 원격 브랜치를 먼저 받아야 병합을 안다.
+        upstream = _run(["git", "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}"], repo, check=False).stdout.strip()
+        if "/" in upstream:
+            remote, ref = upstream.split("/", 1)
+            _run(["git", "fetch", "-q", remote, ref], repo, check=False, timeout=120)
         return True, _run(["git", "branch", "-d", branch], repo, check=False).returncode == 0
 
     def head(self, path: Path) -> str:
