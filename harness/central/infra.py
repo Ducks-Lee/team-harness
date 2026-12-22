@@ -20,7 +20,7 @@ from harness.hermes_flow.plane import PlaneClient
 from harness.hermes_flow.settings import Team, hermes_home, load_team, plane_api_key
 from harness.rules_notify import repo_slug
 
-from harness.central.digest import ArchiveFile
+from harness.central.digest import ArchiveFile, push_failure_lines
 from harness.central.domain import Item, PullRequest
 
 # ---- 설정 ----
@@ -301,7 +301,7 @@ class ContextPublisher:
             r = subprocess.run(["git", "-C", str(work), "push", "-u", self.git.remote, branch], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", check=False)
             if r.returncode != 0:
-                return False, ["push가 막혀 PR을 올리지 않았습니다. push 출력 끝부분:", *_tail(r.stdout + r.stderr)]
+                return False, ["push 직전 검사에 막혀 PR을 올리지 않았습니다.", *push_failure_lines(r.stdout + r.stderr)]
             args = ["gh", "pr", "create", "--repo", self.slug, "--base", change["base_branch"], "--head", branch,
                     "--title", change["title"], "--body", change["body"]]
             if change["reviewers"]:

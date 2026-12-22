@@ -243,6 +243,17 @@ def test_publisher_cleans_up_when_push_fails(tmp_path):
     pub = ContextPublisher(g, "o/r")
     ok, lines = pub.publish({"branch": "harness/context-20261222", "base": g.fetch("dev"), "path": "harness/context.md",
                              "content": "# 새\n", "title": "t", "body": "b", "reviewers": [], "base_branch": "dev"})
-    assert not ok and lines[0].startswith("push가 막혀")
+    assert not ok and lines[0].startswith("push 직전 검사에 막혀") and "막힌 이유:" in lines
     assert "harness/context-20261222" not in g.run("branch", "--list")
     assert len(g.run("worktree", "list").splitlines()) == 1
+
+
+def test_push_failure_lines_show_reason_not_only_tail():
+    out = "\n".join(["[하네스] 검사 시작", "infra: 코드 모양: 기존 182건, 지금 204건, 새로 나빠진 곳 30곳",
+                     "web/store: 새로 나빠진 곳 0곳"] + [f"ok {i}" for i in range(40)] +
+                    ["[하네스] push를 중단했다.", "error: failed to push some refs"])
+    lines = dg.push_failure_lines(out)
+    assert "infra: 코드 모양: 기존 182건, 지금 204건, 새로 나빠진 곳 30곳" in lines
+    assert not any("web/store" in x for x in lines) and lines[-1] == "error: failed to push some refs" or \
+        "error: failed to push some refs" in lines
+    assert dg.push_failure_lines("ok\nok")[1] == "(출력에서 찾지 못함)"

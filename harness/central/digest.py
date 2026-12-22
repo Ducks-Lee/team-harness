@@ -319,3 +319,15 @@ def pr_title(day: date) -> str:
 
 def pr_body(summary: str) -> str:
     return f"{summary.strip()}\n\n{PR_NOTE}\n"
+
+
+# push 직전 검사 출력에서 막힌 이유를 보여 주는 줄(검사별 실패 줄, 새 위반, 실패한 테스트)
+_PUSH_FAIL = re.compile(r"새로 나빠진 곳 [1-9]|늘었다|위반 [1-9]|계층 위반 [1-9]|실패|FAILED|Error|error:|not ok|# fail [1-9]")
+
+
+def push_failure_lines(output: str, reasons: int = 12, tail: int = 3) -> list[str]:
+    """push가 막혔을 때 기획자에게 보일 줄: 막힌 이유로 보이는 줄(앞에서부터)과 출력 끝 몇 줄."""
+    lines = [x.rstrip() for x in output.splitlines() if x.strip()]
+    picked = [x.strip()[:200] for x in lines if _PUSH_FAIL.search(x)][:reasons]
+    end = [x.strip()[:200] for x in lines[-tail:] if x.strip()[:200] not in picked]
+    return ["막힌 이유:", *(picked or ["(출력에서 찾지 못함)"]), "출력 끝부분:", *end]
