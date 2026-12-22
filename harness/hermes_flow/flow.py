@@ -170,7 +170,7 @@ class Flow:
                 reasons.append(blocker)
             if reasons:
                 return [f"[{ref}] 시작하지 않았습니다: " + "; ".join(reasons)]
-            branch = d.branch_name(ref, attempt)
+            branch = self._free_branch(ref, attempt)
             path = self.s.worktree_root / branch.split("/", 1)[1]
             self.git.new_worktree(self.s.team_repo, path, branch, self.s.team.base_branch)
             data["rules_commit"] = self.git.base_commit(self.s.team_repo, self.s.team.base_branch)
@@ -180,6 +180,13 @@ class Flow:
                                     "scope": list(scope), "quality": d.quality_change(sections),
                                     "attempt": attempt, "phase": "starting", "started_at": self.now().isoformat()}
         return self._finish_start(ref)
+
+    def _free_branch(self, ref: str, attempt: int) -> str:
+        """쓸 수 있는 브랜치 이름. 다시 연 태스크처럼 같은 이름의 옛 브랜치가 남아 있으면 다음 번호를 쓴다."""
+        n = attempt
+        while self.git.branch_exists(self.s.team_repo, d.branch_name(ref, n)):
+            n += 1
+        return d.branch_name(ref, n)
 
     def _finish_start(self, ref: str) -> list[str]:
         """Plane 기록을 남기고 coding으로 넘긴다. 여기서 실패하면 같은 시작 명령으로 다시 이어 한다."""

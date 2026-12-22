@@ -42,7 +42,11 @@ class GitOps:
             _run(["git", "config", key, " ".join(folders)], repo)
 
     def branch_exists(self, repo: Path, branch: str) -> bool:
-        return _run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo, check=False).returncode == 0
+        """이 PC에 있거나 원격(origin)에 있는 브랜치. 원격에 남은 옛 브랜치와 같은 이름이면 push가 거절된다."""
+        if _run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], repo, check=False).returncode == 0:
+            return True
+        return _run(["git", "ls-remote", "--exit-code", "--heads", "origin", branch], repo, check=False,
+                    timeout=60).returncode == 0
 
     def local_only_work(self, path: Path, pushed_sha: str) -> list[str]:
         """작업 폴더를 지우면 사라질 것: 커밋하지 않은 변경, PR에 들어가지 않은 커밋."""

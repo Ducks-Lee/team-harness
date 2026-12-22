@@ -578,7 +578,8 @@ def test_installer_cron_list_fixes_paused_and_wrong_channel():
     listed = install.parse_cron_list(listing)
     assert listed["팀 병합 확인"] == {"id": "job2", "state": "paused", "deliver": "discord:10"}
     assert install.cron_fixes(listed, planned) == [["cron", "edit", "job1", "--deliver", "discord:10"],
-                                                   ["cron", "resume", "job2"]]
+                                                   ["cron", "edit", "job1", "--no-wrap-response"],
+                                                   ["cron", "resume", "job2"], ["cron", "edit", "job2", "--no-wrap-response"]]
     problems = install.job_problems(listed, planned)
     assert any("discord:99" in p for p in problems) and any("paused" in p for p in problems)
     assert any("팀 자동 시작" in p and "등록되지" in p for p in problems)
@@ -804,3 +805,10 @@ def test_remove_worktree_deletes_branch_merged_on_remote(tmp_path):
     git(other, "push", "-q", "origin", "dev")
     assert GitOps(tmp_path).remove_worktree(repo, wt, "agent/t-1") == (True, True)
     assert "agent/t-1" not in git(repo, "branch", "--list", "agent/t-1")
+
+
+def test_start_uses_next_branch_number_when_old_branch_of_reopened_task_remains():
+    flow, plane, git, store = make_flow([task(1)])
+    git.branches.update({"agent/t-1", "agent/t-1-2"})  # 다시 연 태스크의 옛 브랜치가 남아 있음
+    out = flow.handle("T-1 시작", "1")
+    assert "agent/t-1-3" in out[0] and ("worktree", "agent/t-1-3", "dev") in git.calls

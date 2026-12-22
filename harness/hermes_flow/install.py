@@ -94,7 +94,7 @@ def plan_cron(member: cfg.Member) -> list[dict]:
                                        "--script", "team_pull_harness.py", "--deliver", target, "--no-wrap-response", *tz]},
         {"name": "팀 자동 시작", "args": ["every 30m", "자동 시작 예약 작업이다. SOUL.md 5장대로 한다.",
                                       "--name", "팀 자동 시작", "--monitor-script", "team_autopick.py",
-                                      "--deliver", target, *tz]},
+                                      "--deliver", target, "--no-wrap-response", *tz]},
     ]
 
 
@@ -159,6 +159,8 @@ def cron_fixes(listed: dict[str, dict], planned: list[dict]) -> list[list[str]]:
             out.append(["cron", "resume", have["id"]])
         if have["deliver"] != planned_deliver(job):
             out.append(["cron", "edit", have["id"], "--deliver", planned_deliver(job)])
+        if "--no-wrap-response" in job["args"]:  # 목록에 보이지 않는 값이라 매번 맞춘다(영어 머리말·꼬리말 없이 보낸다)
+            out.append(["cron", "edit", have["id"], "--no-wrap-response"])
     return out
 
 
