@@ -196,7 +196,7 @@ def candidate_lines(ready: list[Task], held: list[tuple[Task, list[str]]], role_
     if not ready and not held:
         return []
     # Discord는 표를 그리지 못하므로 제목과 들여쓴 목록으로 보낸다. 한 줄에 정보 하나씩 둔다.
-    lines = ["📋 **할 일 후보** — 시작하려면 `1 시작` 또는 `1, 2 시작`", ""]
+    lines = ["📋 **할 일 후보** — 시작하려면 `1 시작` 또는 `1, 2 시작`(채널에서는 봇을 멘션)", ""]
     if ready:
         lines.append("✅ **시작할 수 있음**")
     for i, task in enumerate(ready[:limit], 1):

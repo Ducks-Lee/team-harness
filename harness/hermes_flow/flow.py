@@ -265,7 +265,8 @@ class Flow:
         return ["\n".join([f"🔍 **[{ref}] 검수를 요청했습니다**", f"- 브랜치: `{run['branch']}`", f"- 커밋: `{sha[:12]}`",
                            f"- 미리 검사: {last}"]),
                 "\n".join([f"승인: [승인] 버튼 또는 `{ref} 승인`",
-                           f"고칠 점: [수정 요청] 버튼 또는 `{ref} 수정 요청 <내용>`"])]
+                           f"고칠 점: [수정 요청] 버튼 또는 `{ref} 수정 요청 <내용>`",
+                           "글로 보낼 때: 이 스레드에서는 그냥, 채널에서는 봇을 멘션하고 보냅니다"])]
 
     def approve(self, ref: str, actor_id: str, session_actor_id: str = "") -> list[str]:
         """담당자 승인: 검수한 커밋이 그대로인지 보고 push하고 PR을 만든다(이미 있으면 그 PR에 더한다)."""
