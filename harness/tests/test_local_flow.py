@@ -30,6 +30,18 @@ def test_scope_for_team_harness_data_runs_everything():
     assert s.ruff_folders == list(local_plan.RUFF_FOLDERS)
 
 
+def test_scope_for_rule_docs_only_runs_rule_check_only():
+    s = local_plan.decide_scope(["harness/context.md", "harness/AGENTS.md", "web/store/AGENTS.md", "CLAUDE.md",
+                                 ".agents/rules/store.md"])
+    assert not s.run_all and not s.ml and s.groups == [] and s.ruff_folders == []
+    assert len(s.rule_docs) == 5 and any("규칙 파일 검사만" in x for x in s.notes())
+
+
+def test_rule_doc_with_other_harness_data_still_runs_everything():
+    s = local_plan.decide_scope(["harness/context.md", "harness/baselines/infra.json"])
+    assert s.run_all and s.groups == ["recommendation_api", "data", "store"]
+
+
 def test_scope_for_docs_runs_nothing_and_finds_verify_plans():
     s = local_plan.decide_scope(["docs/a.md", "verification/v1/plan.json", "verification/v1/notes.md"])
     assert s.groups == [] and s.ruff_folders == [] and not s.ml

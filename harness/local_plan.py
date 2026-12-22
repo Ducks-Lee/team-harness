@@ -3,6 +3,7 @@
 바뀐 파일 목록을 받아 무엇을 돌릴지 정한다.
   - 코드 모양·계층 검사 폴더, ML 동작 보존 검사, 폴더 테스트 묶음, 검증 절차 파일
   - 팀 저장소의 하네스 자료(harness/)나 PR 확인 워크플로가 바뀌면 모든 검사를 돈다.
+  - 규칙 문서(팀 맥락, AGENTS.md·CLAUDE.md, .agents/rules/)만 바뀌면 규칙 파일 검사만 돈다. 코드 동작에 영향이 없다.
 """
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from dataclasses import dataclass, field
 
 RUFF_FOLDERS = ("web/recommendation_api", "web/store", "web/cartsite", "data-pipeline", "ml", "mlops", "libs", "scripts", "infra")
 _ALL = re.compile(r"^(harness/|\.github/workflows/)")
+# 규칙 문서: 범위 판단에서 뺀다. 규칙 파일 검사(rules_check)는 하네스 검사 단계에서 늘 돈다.
+_RULE_DOC = re.compile(r"(^|/)(AGENTS|CLAUDE)\.md$|^harness/context\.md$|^\.agents/rules/")
 # ML 동작 보존 검사가 불러오는 팀 코드 폴더(검사기를 실제로 돌려 불러온 모듈의 폴더를 모은 것)
 _ML = re.compile(r"^(ml|data-pipeline|libs)/")
 # 추천 API 시험은 ml, data-pipeline, libs의 코드와 web/monitoring의 경보 규칙을 읽는다.
@@ -28,12 +31,15 @@ class Scope:
     groups: list[str] = field(default_factory=list)
     verify_plans: list[str] = field(default_factory=list)
     run_all: bool = False
+    rule_docs: list[str] = field(default_factory=list)  # 바뀐 규칙 문서(규칙 파일 검사만 본다)
 
     def notes(self) -> list[str]:
         """사람에게 보여 줄 범위 설명."""
         lines = []
         if self.run_all:
             lines.append("팀 저장소의 하네스 자료나 워크플로가 바뀌어 모든 검사를 돈다")
+        if self.rule_docs:
+            lines.append("규칙 문서는 규칙 파일 검사만 본다: " + ", ".join(self.rule_docs[:5]))
         lines.append("코드 모양·계층 검사 폴더: " + (", ".join(self.ruff_folders) or "없음"))
         lines.append("ML 동작 보존 검사: " + ("돌림" if self.ml else "건너뜀"))
         lines.append("폴더 테스트 묶음: " + (", ".join(self.groups) or "없음"))
@@ -47,6 +53,8 @@ def _has(changed: list[str], pattern: re.Pattern) -> bool:
 
 
 def decide_scope(changed: list[str]) -> Scope:
+    docs = [p for p in changed if _RULE_DOC.search(p)]
+    changed = [p for p in changed if p not in docs]
     run_all = _has(changed, _ALL)
     ruff = [f for f in RUFF_FOLDERS if run_all or any(p.startswith(f + "/") for p in changed)]
     groups = []
@@ -57,7 +65,8 @@ def decide_scope(changed: list[str]) -> Scope:
     if run_all or _has(changed, _STORE):
         groups.append("store")
     plans = sorted(p for p in changed if _VERIFY_PLAN.search(p))
-    return Scope(ruff_folders=ruff, ml=run_all or _has(changed, _ML), groups=groups, verify_plans=plans, run_all=run_all)
+    return Scope(ruff_folders=ruff, ml=run_all or _has(changed, _ML), groups=groups, verify_plans=plans, run_all=run_all,
+                 rule_docs=docs)
 
 
 # ---- 통과 기록의 열쇠 ----
