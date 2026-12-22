@@ -153,6 +153,12 @@ class Flow:
                 lines.append(f"[{ref}] 시작 중 오류: {e}. 같은 명령을 다시 보내면 이어서 합니다")
         return lines
 
+    def remember_thread(self, ref: str, thread_id: str) -> None:
+        """자동 시작 스레드를 태스크 기록에 남긴다(어느 스레드에서 진행하는지 status에 보인다)."""
+        with self.store.editing() as data:
+            if ref in data["running"]:
+                data["running"][ref]["thread_id"] = thread_id
+
     def auto_start(self, ref: str) -> list[str]:
         """자동 시작 경로. 시작 직전에 자동 시작이 아직 켜져 있는지 다시 본다."""
         if not d.auto_active(self.store.read()["auto"], self.now()):
@@ -535,6 +541,8 @@ class Flow:
         line = (f"[{ref}] {d.PHASE_NAMES.get(run.get('phase'), run.get('phase'))}. 브랜치 {run['branch']}, "
                 f"작업 폴더 {run['path']}, 시작 {run.get('started_at', '')[:16]}")
         extra = [f"검수할 커밋 {run['reviewed_sha'][:12]}"] if run.get("phase") == "review" and run.get("reviewed_sha") else []
+        if run.get("thread_id"):
+            extra.append(f"진행 스레드 <#{run['thread_id']}>")
         extra += [f"PR {run['pr_url']}"] if run.get("pr_url") else []
         return [line + (". " + ", ".join(extra) if extra else "")]
 

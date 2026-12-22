@@ -42,7 +42,7 @@ CONFIG = (  # (설정 이름, 값, 실패 때 보일 이름)
 SOUL_TEMPLATE = ROOT / "harness" / "hermes_flow" / "SOUL.template.md"
 LOCALE_KO = ROOT / "harness" / "hermes_flow" / "locale.ko.yaml"  # Discord에서 길게 보이는 Hermes 문구를 줄인다
 SCRIPTS = {"team_candidates.py": ("candidates", "--notice"), "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
-           "team_autopick.py": "auto-pick", "team_pull_harness.py": "pull-harness"}
+           "team_autopick.py": "auto-run", "team_pull_harness.py": "pull-harness"}
 
 
 # ---- 무엇을 바꿀지(판단) ----
@@ -92,9 +92,9 @@ def plan_cron(member: cfg.Member) -> list[dict]:
                                       "--script", "team_heartbeat.py", "--deliver", "local", *tz]},
         {"name": "팀 하네스 받기", "args": ["30 8 * * *", "--name", "팀 하네스 받기", "--no-agent",
                                        "--script", "team_pull_harness.py", "--deliver", target, "--no-wrap-response", *tz]},
-        {"name": "팀 자동 시작", "args": ["every 30m", "자동 시작 예약 작업이다. SOUL.md 5장대로 한다.",
-                                      "--name", "팀 자동 시작", "--monitor-script", "team_autopick.py",
-                                      "--deliver", target, "--no-wrap-response", *tz]},
+        # 에이전트 없이 스크립트가 고르고 시작한 뒤 새 스레드에서 Hermes를 깨운다(autothread.py).
+        {"name": "팀 자동 시작", "args": ["every 30m", "--name", "팀 자동 시작", "--no-agent",
+                                      "--script", "team_autopick.py", "--deliver", target, "--no-wrap-response", *tz]},
     ]
 
 
@@ -127,20 +127,30 @@ def mcp_disabled(list_output: str, name: str = "plane") -> bool:
 
 
 def parse_cron_list(list_output: str) -> dict[str, dict]:
-    """`hermes cron list --all` 출력 → 작업 이름별 {id, state, deliver}. 작업 머리 줄은 '  <id> [active]' 꼴이다."""
+    """`hermes cron list --all` 출력 → 작업 이름별 {id, state, deliver, monitor}. 작업 머리 줄은 '  <id> [active]' 꼴이다.
+
+    monitor는 '감시 스크립트가 바뀌면 에이전트를 부르는' 옛 방식 작업인지다(목록의 Monitor 줄)."""
     jobs, current = {}, None
     for line in _plain(list_output).splitlines():
         head = re.match(r"^  (\S+) \[(\w+)\]\s*$", line)
         if head:
-            current = {"id": head.group(1), "state": head.group(2), "deliver": ""}
+            current = {"id": head.group(1), "state": head.group(2), "deliver": "", "monitor": False}
             continue
-        row = re.match(r"^    (Name|Deliver):\s*(.*)$", line)
+        row = re.match(r"^    (Name|Deliver|Monitor):\s*(.*)$", line)
         if current is not None and row:
             if row.group(1) == "Name":
                 jobs[row.group(2).strip()] = current
+            elif row.group(1) == "Monitor":
+                current["monitor"] = bool(row.group(2).strip())
             else:
                 current["deliver"] = row.group(2).strip()
     return jobs
+
+
+def jobs_to_recreate(listed: dict[str, dict], planned: list[dict]) -> list[str]:
+    """돌리는 방식이 바뀌어 지우고 다시 만들 작업: 계획은 에이전트 없는 스크립트인데 있는 것은 옛 감시 방식."""
+    return [job["name"] for job in planned
+            if job["name"] in listed and "--no-agent" in job["args"] and listed[job["name"]].get("monitor")]
 
 
 def planned_deliver(job: dict) -> str:
@@ -150,10 +160,13 @@ def planned_deliver(job: dict) -> str:
 
 def cron_fixes(listed: dict[str, dict], planned: list[dict]) -> list[list[str]]:
     """이미 있는 작업을 계획에 맞추는 명령: 멈췄거나 꺼졌으면 다시 켜고, 배달 목적지가 다르면 고친다."""
-    out = []
+    out, recreate = [], set(jobs_to_recreate(listed, planned))
     for job in planned:
         have = listed.get(job["name"])
         if not have:
+            continue
+        if job["name"] in recreate:
+            out.append(["cron", "remove", have["id"]])  # 다시 만드는 작업은 고치지 않는다
             continue
         if have["state"] != "active":
             out.append(["cron", "resume", have["id"]])
@@ -297,11 +310,17 @@ def main(argv: list[str] | None = None) -> int:
                 print("[실패] Plane 연결이 저장되지 않았다. PLANE_API_KEY와 Plane 주소를 확인한다: " + out.strip()[-300:])
     planned = plan_cron(member)
     listed = parse_cron_list(inst.existing(["cron", "list", "--all"]))
+    removed = set()
     for fix in cron_fixes(listed, planned):  # 이미 있는 작업이 꺼졌거나 다른 채널로 배달되면 맞춘다
         rc, out = inst.run(fix)
         if rc and not a.dry_run:
             print(f"[실패] {' '.join(fix)}: " + out.strip()[-300:])
             failed.append(f"예약 작업 고치기({' '.join(fix[1:3])})")
+        elif fix[1] == "remove":
+            removed.add(fix[2])
+    for name in jobs_to_recreate(listed, planned):  # 옛 방식 작업을 지웠으면 아래에서 새로 만든다
+        if listed[name]["id"] in removed:
+            listed.pop(name)
     for job in planned:
         if job["name"] in listed:
             print(f"[그대로] 예약 작업 '{job['name']}'이 이미 있다")

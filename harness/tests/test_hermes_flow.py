@@ -576,7 +576,7 @@ def test_installer_cron_list_fixes_paused_and_wrong_channel():
                "    Deliver:   discord:99\n\n  job2 [paused]\n    Name:      팀 병합 확인\n    Deliver:   discord:10\n\n"
                "  job3 [active]\n    Name:      팀 생존 신호\n    Deliver:   local\n")
     listed = install.parse_cron_list(listing)
-    assert listed["팀 병합 확인"] == {"id": "job2", "state": "paused", "deliver": "discord:10"}
+    assert listed["팀 병합 확인"] == {"id": "job2", "state": "paused", "deliver": "discord:10", "monitor": False}
     assert install.cron_fixes(listed, planned) == [["cron", "edit", "job1", "--deliver", "discord:10"],
                                                    ["cron", "edit", "job1", "--no-wrap-response"],
                                                    ["cron", "resume", "job2"], ["cron", "edit", "job2", "--no-wrap-response"]]
@@ -842,16 +842,6 @@ def test_restart_by_text_command():
     assert d.parse_command("mlo01t5r-3 이어하기") == d.Command("resume", refs=("MLO01T5R-3",))
 
 
-def test_auto_start_sends_start_notice_to_channel_at_once(monkeypatch):
-    from harness.hermes_flow import cli
-    flow, _plane, _git, store = make_flow([task(1)])
-    store.data["auto"] = {"mode": "always"}
-    sent = []
-    monkeypatch.setattr(cli, "notify_channel", lambda ch, text: sent.append((ch, text)) or [])
-    lines = cli.run(cli.parser().parse_args(["auto-start", "T-1"]), flow)
-    assert "시작했습니다" in lines[0] and sent and sent[0][0] == "10" and "agent/t-1" in sent[0][1]
-
-
 def test_resume_respects_parallel_limit_and_survives_comment_failure():
     flow, plane, _git, store = make_flow([task(1)])
     flow.handle("T-1 시작", "1")
@@ -874,3 +864,84 @@ def test_closed_pr_stop_resumes_to_pr_phase():
     from harness.hermes_flow.flow import _stop_for_human
     _stop_for_human(store.data, "T-1", "PR이 닫혔습니다")
     assert "PR 병합 대기" in flow.handle("T-1 이어 하기", "1")[0]
+
+
+class FakeDiscord:
+    def __init__(self, fail=False):
+        self.fail, self.threads, self.posts = fail, [], []
+
+    def create_thread(self, channel_id, name):
+        if self.fail:
+            raise RuntimeError("403 Missing Access")
+        self.threads.append((channel_id, name))
+        from harness.hermes_flow.autothread import Thread
+        return Thread("th1", "g1")
+
+    def post(self, channel_id, text):
+        self.posts.append((channel_id, text))
+
+
+def _auto_flow(monkeypatch):
+    from harness.hermes_flow import cli
+    monkeypatch.setattr("harness.hermes_flow.install.find_hermes", lambda: ["hermes"])
+    flow, _plane, _git, store = make_flow([task(1)])
+    store.data["auto"] = {"mode": "always"}
+    return cli, flow, store
+
+
+def test_auto_run_starts_in_new_thread_and_wakes_hermes_there(monkeypatch):
+    cli, flow, store = _auto_flow(monkeypatch)
+    dc, woke = FakeDiscord(), []
+    out = cli.auto_run(flow, discord=dc, wake=lambda *a: woke.append(a) or "k1")
+    assert dc.threads[0][0] == "10" and dc.threads[0][1].startswith("T-1 ") and "자동 시작" in dc.threads[0][1]
+    assert dc.posts[0][0] == "th1" and "시작했습니다" in dc.posts[0][1]
+    assert "봇을 멘션" in dc.posts[0][1] and "T-1 진행" in dc.posts[0][1]  # 깨우기가 안 와도 이어 가는 법
+    _hermes, thread, channel, user, title, instruction = woke[0]
+    assert (thread.id, channel, user, title) == ("th1", "10", "1", "T-1 자동 시작") and "cli status T-1" in instruction
+    assert "<#th1>" in out[0] and store.data["running"]["T-1"]["thread_id"] == "th1"
+    assert "진행 스레드 <#th1>" in flow.task_status("T-1")[0]
+
+
+def test_auto_run_without_pick_or_when_wake_fails(monkeypatch):
+    cli, flow, store = _auto_flow(monkeypatch)
+    store.data["auto"] = {"mode": "off"}
+    assert cli.auto_run(flow, discord=FakeDiscord()) == []
+    store.data["auto"] = {"mode": "always"}
+    dc = FakeDiscord()
+    out = cli.auto_run(flow, discord=dc, wake=lambda *a: (_ for _ in ()).throw(RuntimeError("kanban 실패")))
+    assert "저절로 이어 가지 못했습니다" in out[1] and "T-1 진행" in dc.posts[-1][1]
+
+
+def test_auto_run_reports_how_to_continue_when_thread_cannot_be_made(monkeypatch):
+    cli, flow, store = _auto_flow(monkeypatch)
+    out = cli.auto_run(flow, discord=FakeDiscord(fail=True), wake=lambda *a: None)
+    assert "시작했습니다" in out[0] and "스레드를 만들지 못했습니다" in out[1] and "T-1 진행" in out[2]
+    assert store.data["running"]["T-1"]["phase"] == "coding"  # 시작은 됐고 스레드만 없다
+
+
+def test_installer_recreates_old_monitor_style_auto_start_job():
+    member = Member("me-login", "나", "1", "10", "me")
+    planned = install.plan_cron(member)
+    listing = ("  job5 [active]\n    Name:      팀 자동 시작\n    Deliver:   discord:10\n"
+               "    Monitor:   team_autopick.py (agent runs only on output change)\n")
+    listed = install.parse_cron_list(listing)
+    assert install.jobs_to_recreate(listed, planned) == ["팀 자동 시작"]
+    assert install.cron_fixes(listed, planned) == [["cron", "remove", "job5"]]
+    auto = next(j for j in planned if j["name"] == "팀 자동 시작")
+    assert "--no-agent" in auto["args"] and "--monitor-script" not in auto["args"]
+
+
+def test_thread_create_failure_explains_missing_permission():
+    assert "공개 스레드 만들기" in d.auto_thread_create_failed("T-1", "Discord POST /channels/1/threads 실패: 403 50013")
+    assert "권한" not in d.auto_thread_create_failed("T-1", "timed out")
+
+
+def test_old_style_auto_start_still_sends_channel_notice(monkeypatch):
+    from harness.hermes_flow import cli
+    flow, _plane, _git, store = make_flow([task(1)])
+    store.data["auto"] = {"mode": "always"}
+    sent = []
+    monkeypatch.setattr(cli, "notify_channel", lambda ch, text: sent.append((ch, text)) or [])
+    lines = cli.run(cli.parser().parse_args(["auto-start", "T-1"]), flow)
+    assert "시작했습니다" in lines[0] and sent and sent[0][0] == "10"
+

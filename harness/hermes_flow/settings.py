@@ -131,14 +131,26 @@ def load_role_folders(login: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(folders))
 
 
-def plane_api_key() -> str:
-    """환경 변수 PLANE_API_KEY. 예약 작업처럼 사용자 환경 변수가 안 보이는 곳을 위해 Hermes .env도 본다."""
-    key = os.environ.get("PLANE_API_KEY", "")
+def _env_value(name: str) -> str:
+    """환경 변수 값. 예약 작업처럼 사용자 환경 변수가 안 보이는 곳을 위해 Hermes .env도 본다."""
+    key = os.environ.get(name, "")
     if key:
         return key
     env_file = hermes_home() / ".env"
     if env_file.is_file():
         for line in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.strip().startswith("PLANE_API_KEY="):
+            if line.strip().startswith(name + "="):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
     return ""
+
+
+def plane_api_key() -> str:
+    return _env_value("PLANE_API_KEY")
+
+
+def discord_token() -> str:
+    """담당자 봇 토큰. 자동 시작 스레드를 만들 때만 쓴다. 출력하거나 파일에 쓰지 않는다."""
+    token = _env_value("DISCORD_BOT_TOKEN")
+    if not token:
+        raise RuntimeError("Hermes .env에 DISCORD_BOT_TOKEN이 없습니다")
+    return token

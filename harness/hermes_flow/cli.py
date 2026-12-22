@@ -43,7 +43,7 @@ def build_flow() -> Flow:
 
 
 def notify_channel(channel_id: str, text: str) -> list[str]:
-    """담당자 채널에 바로 보낸다. 예약 작업 안에서는 마지막 답만 채널에 가서, 자동 시작 알림이 끝날 때까지 늦어지기 때문이다."""
+    """담당자 채널에 바로 보낸다. 옛 방식 자동 시작은 예약 작업의 마지막 답만 채널에 가서 시작 알림이 늦어진다."""
     import subprocess
 
     from harness.hermes_flow.install import find_hermes
@@ -53,6 +53,38 @@ def notify_channel(channel_id: str, text: str) -> list[str]:
     except (OSError, subprocess.TimeoutExpired) as e:
         return [f"(채널에 시작 알림을 보내지 못했습니다: {e})"]
     return [] if r.returncode == 0 else [f"(채널에 시작 알림을 보내지 못했습니다: {(r.stderr or r.stdout).strip()[:200]})"]
+
+
+def auto_run(flow: Flow, discord=None, wake=None) -> list[str]:
+    """자동 시작 예약 작업(에이전트 없이 도는 스크립트): 고르고, 시작하고, 새 스레드에서 Hermes를 깨운다.
+
+    출력은 예약 작업이 담당자 채널에 그대로 보낸다. 비면 아무것도 보내지 않는다."""
+    from harness.hermes_flow import autothread
+    from harness.hermes_flow import domain as d
+    from harness.hermes_flow.install import find_hermes
+    picked = flow.auto_pick()
+    if not picked:
+        return []
+    ref = picked[0].split()[0]
+    lines = flow.auto_start(ref)
+    if not any("시작했습니다" in x for x in lines):
+        return lines
+    member = flow.s.member
+    run = flow.store.read()["running"][ref]
+    try:
+        discord = discord or autothread.Discord(cfg.discord_token())
+        thread = discord.create_thread(member.channel_id, d.auto_thread_name(ref, run.get("name", "")))
+        flow.remember_thread(ref, thread.id)
+        discord.post(thread.id, "\n".join([*lines, d.auto_thread_guide(ref)]))
+    except Exception as e:  # noqa: BLE001 - 스레드를 못 만들어도 시작한 사실과 이어 가는 법은 채널에 남긴다
+        return [*lines, f"(스레드를 만들지 못했습니다: {e})", d.auto_thread_create_failed(ref, str(e))]
+    try:
+        (wake or autothread.wake_thread)(find_hermes(), thread, member.channel_id, member.discord_id,
+                                        d.auto_thread_title(ref), d.auto_thread_instruction(ref))
+    except Exception as e:  # noqa: BLE001 - 깨우지 못하면 담당자가 스레드에서 직접 부르게 안내한다
+        discord.post(thread.id, d.auto_thread_fallback(ref))
+        return [f"▶️ **[{ref}] 자동 시작했습니다** — 스레드 <#{thread.id}>", f"(저절로 이어 가지 못했습니다: {e})"]
+    return [f"▶️ **[{ref}] 자동 시작했습니다** — 진행은 스레드 <#{thread.id}>에서 합니다"]
 
 
 def session_actor() -> str:
@@ -91,6 +123,7 @@ def parser() -> argparse.ArgumentParser:
     n.add_argument("--reason", required=True)
     sub.add_parser("sync")
     sub.add_parser("auto-pick")
+    sub.add_parser("auto-run")
     sub.add_parser("heartbeat")
     sub.add_parser("pull-harness")
     rv = sub.add_parser("reserve")
@@ -122,7 +155,7 @@ def run(args: argparse.Namespace, flow: Flow) -> list[str]:
         return flow.request_changes(args.ref.upper(), args.note, args.by, session_actor())
     if args.cmd == "start":
         return flow.start(tuple(x.upper() for x in args.refs))
-    if args.cmd == "auto-start":
+    if args.cmd == "auto-start":  # 옛 방식(감시 스크립트 + 에이전트) 자동 시작. 설치를 다시 하기 전 PC가 쓴다
         lines = flow.auto_start(args.ref.upper())
         if any("시작했습니다" in x for x in lines):
             lines += notify_channel(flow.s.member.channel_id, "\n".join(lines))
@@ -139,6 +172,8 @@ def run(args: argparse.Namespace, flow: Flow) -> list[str]:
         return flow.sync()
     if args.cmd == "auto-pick":
         return flow.auto_pick()
+    if args.cmd == "auto-run":
+        return auto_run(flow)
     if args.cmd == "heartbeat":
         return flow.heartbeat()
     if args.cmd == "reserve":

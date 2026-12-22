@@ -478,3 +478,43 @@ def reservation_winner(reservations: list[tuple[int, Reservation]], target: str,
 
 def heartbeat_alive(beat_at: datetime | None, now: datetime) -> bool:
     return beat_at is not None and now - beat_at <= timedelta(minutes=HEARTBEAT_STALE_MINUTES)
+
+
+# ---- 자동 시작 스레드 ----
+
+AUTO_THREAD_MARK = "자동 시작"
+
+
+def auto_thread_name(ref: str, name: str) -> str:
+    """스레드 이름(Discord 한도 100자)."""
+    return f"{ref} {name}"[:90] + f" · {AUTO_THREAD_MARK}"
+
+
+def auto_thread_title(ref: str) -> str:
+    """깨우기 알림의 제목. Hermes 지시문 5장이 이 모양을 보고 자동 시작 진행으로 알아본다."""
+    return f"{ref} {AUTO_THREAD_MARK}"
+
+
+def auto_thread_instruction(ref: str) -> str:
+    return (f"자동 시작한 {ref}를 이 스레드에서 진행한다. `cli status {ref}`로 작업 폴더를 확인하고 "
+            "SOUL.md 2장 1번부터 진행한다. 검수 요청과 버튼도 이 스레드에 띄운다.")
+
+
+def auto_thread_guide(ref: str) -> str:
+    """스레드 첫 글에 늘 붙이는 안내. 스크립트가 만든 스레드는 봇이 아직 참여한 스레드로 기록하지 않아,
+    처음 글로 답할 때는 멘션이 필요하다(버튼은 멘션 없이 된다)."""
+    return (f"Hermes가 곧 이 스레드에서 진행합니다. 몇 분이 지나도 소식이 없으면 이 스레드에서 봇을 멘션하고 "
+            f"`{ref} 진행`이라고 보내 주세요. 이 스레드에 처음 글로 답할 때는 봇을 멘션해 주세요(버튼은 그냥 누르면 됩니다).")
+
+
+def auto_thread_create_failed(ref: str, error: str) -> str:
+    if "403" in error or "50013" in error or "50001" in error:  # Discord 권한 오류
+        return ("봇에 이 채널의 '공개 스레드 만들기'와 '스레드에서 메시지 보내기' 권한을 준 뒤, "
+                f"채널에서 봇을 멘션하고 `{ref} 진행`이라고 보내 주세요.")
+    return f"채널에서 봇을 멘션하고 `{ref} 진행`이라고 보내 주세요."
+
+
+def auto_thread_fallback(ref: str) -> str:
+    return (f"Hermes가 이 스레드에서 저절로 이어 가지 못했습니다. 이 스레드에서 봇을 멘션하고 "
+            f"`{ref} 진행`이라고 보내 주세요.")
+
