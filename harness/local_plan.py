@@ -31,7 +31,7 @@ class Scope:
     groups: list[str] = field(default_factory=list)
     verify_plans: list[str] = field(default_factory=list)
     run_all: bool = False
-    rule_docs: list[str] = field(default_factory=list)  # 바뀐 규칙 문서(규칙 파일 검사만 본다)
+    rule_docs: list[str] = field(default_factory=list)  # 규칙 문서만 바뀌었을 때 그 목록(규칙 파일 검사만 돈다)
 
     def notes(self) -> list[str]:
         """사람에게 보여 줄 범위 설명."""
@@ -39,7 +39,7 @@ class Scope:
         if self.run_all:
             lines.append("팀 저장소의 하네스 자료나 워크플로가 바뀌어 모든 검사를 돈다")
         if self.rule_docs:
-            lines.append("규칙 문서는 규칙 파일 검사만 본다: " + ", ".join(self.rule_docs[:5]))
+            lines.append("규칙 문서만 바뀌어 규칙 파일 검사만 돈다: " + ", ".join(self.rule_docs[:5]))
         lines.append("코드 모양·계층 검사 폴더: " + (", ".join(self.ruff_folders) or "없음"))
         lines.append("ML 동작 보존 검사: " + ("돌림" if self.ml else "건너뜀"))
         lines.append("폴더 테스트 묶음: " + (", ".join(self.groups) or "없음"))
@@ -54,7 +54,10 @@ def _has(changed: list[str], pattern: re.Pattern) -> bool:
 
 def decide_scope(changed: list[str]) -> Scope:
     docs = [p for p in changed if _RULE_DOC.search(p)]
-    changed = [p for p in changed if p not in docs]
+    if docs and len(docs) == len(changed):  # 규칙 문서만 바뀌었을 때만. 다른 파일이 섞이면 지금처럼 판단한다
+        changed = []
+    else:
+        docs = []
     run_all = _has(changed, _ALL)
     ruff = [f for f in RUFF_FOLDERS if run_all or any(p.startswith(f + "/") for p in changed)]
     groups = []

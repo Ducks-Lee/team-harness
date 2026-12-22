@@ -243,7 +243,7 @@ def test_publisher_cleans_up_when_push_fails(tmp_path):
     pub = ContextPublisher(g, "o/r")
     ok, lines = pub.publish({"branch": "harness/context-20261222", "base": g.fetch("dev"), "path": "harness/context.md",
                              "content": "# 새\n", "title": "t", "body": "b", "reviewers": [], "base_branch": "dev"})
-    assert not ok and lines[0].startswith("push 직전 검사에 막혀") and "막힌 이유:" in lines
+    assert not ok and lines[0].startswith("push가 거절되어") and "막힌 이유:" in lines  # 원격 거절은 검사 탓으로 쓰지 않는다
     assert "harness/context-20261222" not in g.run("branch", "--list")
     assert len(g.run("worktree", "list").splitlines()) == 1
 
@@ -254,6 +254,13 @@ def test_push_failure_lines_show_reason_not_only_tail():
                     ["[하네스] push를 중단했다.", "error: failed to push some refs"])
     lines = dg.push_failure_lines(out)
     assert "infra: 코드 모양: 기존 182건, 지금 204건, 새로 나빠진 곳 30곳" in lines
-    assert not any("web/store" in x for x in lines) and lines[-1] == "error: failed to push some refs" or \
-        "error: failed to push some refs" in lines
+    assert not any("web/store" in x for x in lines)
+    assert "error: failed to push some refs" in lines
     assert dg.push_failure_lines("ok\nok")[1] == "(출력에서 찾지 못함)"
+
+
+def test_push_failure_lines_pick_ruff_worsened_lines():
+    out = "\n".join(["libs/a.py f: PLR0912 위반이 0건에서 1건으로 늘었다", "libs/b.py g: C901 복잡도가 나빠졌다"] +
+                    [f"ok {i}" for i in range(30)])
+    lines = dg.push_failure_lines(out)
+    assert "libs/b.py g: C901 복잡도가 나빠졌다" in lines and "libs/a.py f: PLR0912 위반이 0건에서 1건으로 늘었다" in lines

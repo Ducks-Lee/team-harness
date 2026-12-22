@@ -322,7 +322,7 @@ def pr_body(summary: str) -> str:
 
 
 # push 직전 검사 출력에서 막힌 이유를 보여 주는 줄(검사별 실패 줄, 새 위반, 실패한 테스트)
-_PUSH_FAIL = re.compile(r"새로 나빠진 곳 [1-9]|늘었다|위반 [1-9]|계층 위반 [1-9]|실패|FAILED|Error|error:|not ok|# fail [1-9]")
+_PUSH_FAIL = re.compile(r"새로 나빠진 곳 [1-9]|늘었다|나빠졌다|위반 [1-9]|계층 위반 [1-9]|실패|FAILED|Error|error:|not ok|# fail [1-9]")
 
 
 def push_failure_lines(output: str, reasons: int = 12, tail: int = 3) -> list[str]:

@@ -301,7 +301,9 @@ class ContextPublisher:
             r = subprocess.run(["git", "-C", str(work), "push", "-u", self.git.remote, branch], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", check=False)
             if r.returncode != 0:
-                return False, ["push 직전 검사에 막혀 PR을 올리지 않았습니다.", *push_failure_lines(r.stdout + r.stderr)]
+                out = r.stdout + r.stderr
+                head = "push 직전 검사에 막혀" if "[하네스]" in out else "push가 거절되어"
+                return False, [f"{head} PR을 올리지 않았습니다.", *push_failure_lines(out)]
             args = ["gh", "pr", "create", "--repo", self.slug, "--base", change["base_branch"], "--head", branch,
                     "--title", change["title"], "--body", change["body"]]
             if change["reviewers"]:

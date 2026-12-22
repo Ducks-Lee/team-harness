@@ -37,6 +37,12 @@ def test_scope_for_rule_docs_only_runs_rule_check_only():
     assert len(s.rule_docs) == 5 and any("규칙 파일 검사만" in x for x in s.notes())
 
 
+def test_rule_doc_mixed_with_other_files_is_judged_as_before():
+    s = local_plan.decide_scope(["web/store/AGENTS.md", "web/store/views.py"])
+    assert s.rule_docs == [] and s.groups == ["store"] and s.ruff_folders == ["web/store"]
+    assert local_plan.decide_scope(["harness/context.md", ".gitattributes"]).run_all  # 전에도 harness/ 변경으로 전체 검사
+
+
 def test_rule_doc_with_other_harness_data_still_runs_everything():
     s = local_plan.decide_scope(["harness/context.md", "harness/baselines/infra.json"])
     assert s.run_all and s.groups == ["recommendation_api", "data", "store"]
