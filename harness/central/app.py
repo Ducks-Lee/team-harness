@@ -77,7 +77,7 @@ class Central:
     def nudge(self, login: str) -> list[str]:
         member = self.s.team.members.get(login)
         if member is None:
-            raise ValueError(f"팀 설정 파일 members에 {login}가 없다")
+            raise ValueError(f"팀 설정 파일 members에 {login}가 없습니다")
         today = self.now().date()
         items = self.plane.all_items()
         tasks = d.overdue(items, member.plane_user_id, today)
@@ -122,7 +122,7 @@ class Central:
     def drafts(self, wbs: Path | None = None, week: str | None = None, codes: tuple[str, ...] = ()) -> list[str]:
         path = wbs or self.s.wbs_file
         if path is None:
-            raise ValueError("WBS 파일이 정해지지 않았다(--wbs 또는 중앙 설정 wbs_file)")
+            raise ValueError("WBS 파일이 정해지지 않았습니다(--wbs 또는 중앙 설정 wbs_file)")
         items = self.plane.all_items()
         existing = d.plane_codes(items)
         code_refs = d.code_refs(items)
@@ -147,7 +147,7 @@ class Central:
             batches = reg.setdefault("batches", {})
             problems = d.register_problems(bid, saved, approver_discord_id, self.s.team.planner_discord_id, batches)
             if problems:
-                return ["등록하지 않았다: " + "; ".join(problems)]
+                return ["등록하지 않았습니다: " + "; ".join(problems)]
             known = d.code_refs(self.plane.all_items())
             todo = [x for x in d.order_drafts(saved["drafts"]) if x["code"] not in known]
             skipped = [x["code"] for x in saved["drafts"] if x["code"] in known]
@@ -189,7 +189,7 @@ class Central:
         길이 예산 때문에 못 낸 묶음은 다음 정리에 다시 나온다.
         """
         if self.archive is None:
-            raise ValueError("중앙 설정 archive_dir(대화 기록 보관 폴더)가 없다")
+            raise ValueError("중앙 설정 archive_dir(대화 기록 보관 폴더)가 없습니다")
         with self.file("context_digest").editing() as rec:
             seen = rec.setdefault("seen", {})
             skill_ids = set(rec.get("skill_ids") or [])
@@ -270,7 +270,7 @@ class Central:
     def refresh_knowledge(self) -> list[str]:
         """팀 저장소 dev의 규칙 파일을 질문 봇 스킬 파일로 쓴다. 바뀐 것이 없으면 쓰지 않는다. 출력은 늘 비운다."""
         if self.s.qa_skill_dir is None:
-            raise ValueError("중앙 설정 qa_skill_dir가 없다")
+            raise ValueError("중앙 설정 qa_skill_dir가 없습니다")
         head = self.team_git.fetch(self.s.team.base_branch)
         files = {p: text for p in self.s.knowledge_files if (text := self.team_git.show(head, p)) is not None}
         files.update(self._folder_rules(head))
@@ -297,7 +297,7 @@ def pull_harness(g, branch: str = "main") -> list[str]:
     current = g.branch()
     if current != branch:
         where = current or "브랜치 없음"
-        return [f"하네스 저장소가 {branch}가 아니라 {where}에 있어 받지 않았다. {branch}로 돌아간 뒤 다시 받는다"]
+        return [f"하네스 저장소가 {branch}가 아니라 {where}에 있어 받지 않았습니다. {branch}로 돌아간 뒤 다시 받아 주세요"]
     dirty = g.dirty()
     if dirty:
         return d.harness_pull_lines(d.Pull(dirty=dirty))

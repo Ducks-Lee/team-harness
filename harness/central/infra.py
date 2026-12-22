@@ -55,7 +55,7 @@ def load_central(home: Path | None = None) -> CentralSettings:
     home = home or central_home()
     path = home / "settings.json"
     if not path.is_file():
-        raise FileNotFoundError(f"중앙 설정이 없다: {path}. 하네스 README의 중앙 Hermes 절을 따라 만든다")
+        raise FileNotFoundError(f"중앙 설정이 없습니다: {path}. 하네스 README의 중앙 Hermes 절을 따라 만들어 주세요")
     raw = json.loads(path.read_text(encoding="utf-8"))
     return CentralSettings(team=load_team(Path(raw["team_file"])), team_repo=Path(raw["team_repo"]),
                            harness_repo=Path(raw["harness_repo"]), home=home,
@@ -104,7 +104,7 @@ class JsonFile:
                     self.lock.unlink(missing_ok=True)
                     continue
                 if time.time() > deadline:
-                    raise TimeoutError(f"기록 파일 잠금을 얻지 못했다: {self.lock}")
+                    raise TimeoutError(f"기록 파일 잠금을 얻지 못했습니다: {self.lock}")
                 time.sleep(0.2)
         try:
             data = self.read()
@@ -247,7 +247,7 @@ class Archive:
 
     def files(self) -> list[ArchiveFile]:
         if not self.root.is_dir():
-            raise FileNotFoundError(f"보관 폴더가 없다: {self.root}. Nextcloud 동기화를 확인한다")
+            raise FileNotFoundError(f"보관 폴더가 없습니다: {self.root}. Nextcloud 동기화를 확인해 주세요")
         out = []
         for member in sorted(p for p in self.root.iterdir() if p.is_dir()):
             paths = [*member.glob("hermes-*.json"), *member.glob("claude/*.jsonl"), *member.glob("codex/*.jsonl")]

@@ -35,7 +35,7 @@ def markdown_rows(text: str) -> list[dict]:
     for n, line in enumerate(rows[2:], start=3):
         cells = _split(line)
         if len(cells) != len(header):
-            raise ValueError(f"표 {n}번째 줄의 칸 수({len(cells)})가 머리글({len(header)})과 다르다: {line[:80]}")
+            raise ValueError(f"표 {n}번째 줄의 칸 수({len(cells)})가 머리글({len(header)})과 다릅니다: {line[:80]}")
         out.append(_dates(dict(zip(header, cells))))
     return out
 
@@ -98,7 +98,7 @@ def _sheet_path(z: zipfile.ZipFile, sheet: str) -> str:
         if s.get("name") == sheet:
             target = targets[s.get(f"{{{NS['r']}}}id")].lstrip("/")
             return target if target.startswith("xl/") else "xl/" + target
-    raise ValueError(f"'{sheet}' 시트가 없다")
+    raise ValueError(f"'{sheet}' 시트가 없습니다")
 
 
 def _dates(row: dict, epoch: date = EXCEL_EPOCH) -> dict:

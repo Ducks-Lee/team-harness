@@ -74,14 +74,14 @@ def parser() -> argparse.ArgumentParser:
 def jobs_output(home: Path | None, write: bool) -> list[str]:
     s = load_central(home)
     if not s.planner_channel_id or not s.notice_channel_id:
-        raise ValueError("중앙 설정에 planner_channel_id와 notice_channel_id를 넣는다")
+        raise ValueError("중앙 설정에 planner_channel_id와 notice_channel_id를 넣어 주세요")
     all_jobs = hermes_jobs.jobs({k: m.channel_id for k, m in s.team.members.items()},
                                 s.planner_channel_id, s.notice_channel_id, context=s.archive_dir is not None)
     lines = []
     if write:
         written = hermes_jobs.write_wrappers(hermes_home() / "scripts", HARNESS_ROOT, all_jobs,
                                              home.resolve() if home else None)
-        lines.append(f"실행 파일 {len(written)}개를 썼다: {hermes_home() / 'scripts'}")
+        lines.append(f"실행 파일 {len(written)}개를 썼습니다: {hermes_home() / 'scripts'}")
     lines.append("예약 작업 등록 명령(PowerShell):")
     lines += [hermes_jobs.cron_command(job) for job in all_jobs]
     return lines

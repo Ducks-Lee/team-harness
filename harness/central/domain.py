@@ -171,7 +171,7 @@ def briefing_lines(b: Briefing) -> list[str]:
     lines += _section("멈춘 태스크", b.stopped)
     lines += _section("검토를 기다리는 PR", b.reviews)
     lines += _section("옛 규칙 판에 머문 PC", b.stale,
-                      "없음" if b.rules_known else "확인할 수 없음(생존 신호에 규칙 판 정보가 없다)")
+                      "없음" if b.rules_known else "확인할 수 없음(생존 신호에 규칙 판 정보가 없습니다)")
     return lines
 
 
@@ -213,7 +213,8 @@ PRECHECK_INSTRUCTION = (
     "지시: 아래 태스크마다 완료 기준을 단위 테스트나 명령 하나로 확인할 수 있는지 판단한다. "
     "기계 판정의 문제와 네가 찾은 문제(확인할 값이 없음, 사람 판단이 필요함, 여러 일을 한 줄에 묶음)를 "
     "태스크 번호마다 한두 줄로 적는다. 고칠 문장을 제안하되 담당·일정·범위 변경은 제안하지 않는다. "
-    "Plane이나 파일을 고치지 않는다. 모든 태스크에 문제가 없으면 [SILENT]만 답한다.")
+    "Plane이나 파일을 고치지 않는다. 답은 기획자에게 보내는 글이므로 존댓말(합니다체)로 쓴다. "
+    "모든 태스크에 문제가 없으면 [SILENT]만 답한다.")
 
 
 def description_hash(item: Item) -> str:
@@ -226,10 +227,10 @@ def changed_tasks(items: list[Item], seen: dict[str, str]) -> list[Item]:
 
 def machine_problems(item: Item) -> list[str]:
     sections = parse_sections(item.description_html)
-    problems = [f"'{name}' 칸이 없거나 비었다" for name in REQUIRED_SECTIONS if not sections.get(name)]
+    problems = [f"'{name}' 칸이 없거나 비었습니다" for name in REQUIRED_SECTIONS if not sections.get(name)]
     criteria = sections.get("완료 기준")
     if len(criteria) > MAX_CRITERIA:
-        problems.append(f"완료 기준이 {len(criteria)}줄이다({MAX_CRITERIA}줄 이하로 쓴다)")
+        problems.append(f"완료 기준이 {len(criteria)}줄입니다({MAX_CRITERIA}줄 이하로 씁니다)")
     problems += [p for p in template_problems(sections) if p != "완료 기준이 비었습니다"]
     return problems
 
@@ -325,21 +326,21 @@ def draft_lines(bid: str, drafts: list[dict]) -> list[str]:
         lines.append(f"- {x['name']} ({owner}{due})")
         crit = x["sections"]["완료 기준"]
         lines.append(f"  완료 기준: {crit[0] if crit else '(비었음)'}")
-    lines.append("확인 방법·고칠 폴더·검토자는 비어 있다. Plane에 등록한 뒤 채운다.")
-    lines.append(f"등록하려면 기획자가 '묶음 {bid} 등록'이라고 답한다.")
+    lines.append("확인 방법·고칠 폴더·검토자는 비어 있습니다. Plane에 등록한 뒤 채워 주세요.")
+    lines.append(f"등록하려면 기획자가 '묶음 {bid} 등록'이라고 답해 주세요.")
     return lines
 
 
 def register_problems(bid: str, saved: dict | None, approver: str, planner: str, registered: dict) -> list[str]:
     problems = []
     if approver != planner:
-        problems.append("등록 승인은 기획자만 할 수 있다")
+        problems.append("등록 승인은 기획자만 할 수 있습니다")
     if saved is None:
-        problems.append(f"묶음 {bid}가 없다")
+        problems.append(f"묶음 {bid}가 없습니다")
     elif batch_id(saved["drafts"], date.fromisoformat(saved["day"])) != bid:
-        problems.append(f"묶음 {bid}의 내용이 보낸 뒤 바뀌었다. 초안을 다시 만든다")
+        problems.append(f"묶음 {bid}의 내용이 보낸 뒤 바뀌었습니다. 초안을 다시 만들어 주세요")
     if bid in registered:
-        problems.append(f"묶음 {bid}는 이미 등록했다: {', '.join(registered[bid])}")
+        problems.append(f"묶음 {bid}는 이미 등록했습니다: {', '.join(registered[bid])}")
     return problems
 
 
@@ -381,10 +382,10 @@ def register_lines(bid: str, r: Registered, drafts: list[dict], known: dict[str,
     refs, skipped, error = r.refs, r.skipped, r.error
     made = ", ".join(r for _, r in refs) or "없음"
     if error:
-        lines = [f"묶음 {bid} 등록이 중간에 멈췄다({error}). 만든 것: {made}",
-                 "남은 초안은 기획자가 확인한 뒤 손으로 등록한다."]
+        lines = [f"묶음 {bid} 등록이 중간에 멈췄습니다({error}). 만든 것: {made}",
+                 "남은 초안은 기획자가 확인한 뒤 직접 등록해 주세요."]
     else:
-        lines = [f"묶음 {bid}의 태스크 {len(refs)}개를 등록했다: {made}"]
+        lines = [f"묶음 {bid}의 태스크 {len(refs)}개를 등록했습니다: {made}"]
     if skipped:
         lines.append("이미 Plane에 있어 건너뛴 것: " + ", ".join(skipped))
     created = dict(refs)
@@ -395,9 +396,9 @@ def register_lines(bid: str, r: Registered, drafts: list[dict], known: dict[str,
             if before:
                 links.append(f"{created[x['code']]} ← {', '.join(before)}")
     if links:
-        lines.append("Plane에서 선행 관계로 연결한다(연결 전에는 Hermes가 시작하지 않는다): " + "; ".join(links))
+        lines.append("Plane에서 선행 관계로 연결해 주세요(연결 전에는 Hermes가 시작하지 않습니다): " + "; ".join(links))
     if refs:
-        lines.append("확인 방법·고칠 폴더·검토자를 채운다.")
+        lines.append("확인 방법·고칠 폴더·검토자를 채워 주세요.")
     return lines
 
 
@@ -430,7 +431,7 @@ def rule_diff_lines(diff_text: str, limit: int = MAX_DIFF_LINES) -> list[str]:
 def rule_pr_lines(pr: PullRequest, diff: list[str], names: dict[str, str]) -> list[str]:
     rule_files = [f for f in pr.files if is_rule_file(f)]
     who = names.get(pr.author, pr.author)
-    return ([f"규칙 파일을 바꾸는 PR이 열렸다: #{pr.number} {pr.title} ({who}) {pr.url}",
+    return ([f"규칙 파일을 바꾸는 PR이 열렸습니다: #{pr.number} {pr.title} ({who}) {pr.url}",
              f"규칙 파일: {', '.join(rule_files)}"] + [f"  {d}" for d in diff])
 
 
@@ -450,17 +451,17 @@ class Pull:
 
 def harness_pull_lines(p: Pull) -> list[str]:
     if p.dirty:
-        return ["하네스 저장소에 커밋하지 않은 변경이 있어 받지 않았다: " + ", ".join(p.dirty[:10])]
+        return ["하네스 저장소에 커밋하지 않은 변경이 있어 받지 않았습니다: " + ", ".join(p.dirty[:10])]
     if not p.behind:
         return []
     if not p.fast_forward:
-        return ["하네스 저장소에 원격에 없는 커밋이 있어 받지 않았다(fast-forward 불가). 담당자가 정리한다"]
-    lines = [f"하네스를 받았다: 판 {p.old_version} → {p.new_version} (커밋 {p.commit[:7]})"]
+        return ["하네스 저장소에 원격에 없는 커밋이 있어 받지 않았습니다(fast-forward 불가). 담당자가 정리해 주세요"]
+    lines = [f"하네스를 받았습니다: 판 {p.old_version} → {p.new_version} (커밋 {p.commit[:7]})"]
     settings = [f for f in p.changed if f.startswith(HARNESS_SETTING_PATHS)]
     if settings:
         lines.append("바뀐 설정 파일: " + ", ".join(settings[:15]))
     if any(f in REINSTALL_PATHS for f in p.changed):
-        lines.append("Hermes 설정 틀이 바뀌었다. 하네스 설치 스크립트(harness/hermes_flow/install.py)를 다시 실행한다")
+        lines.append("Hermes 설정 틀이 바뀌었습니다. 하네스 설치 스크립트(harness/hermes_flow/install.py)를 다시 실행해 주세요")
     return lines
 
 

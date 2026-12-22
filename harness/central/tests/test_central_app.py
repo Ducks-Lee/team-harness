@@ -101,7 +101,7 @@ def test_briefing_collects_all_sections(tmp_path):
 
 def test_briefing_without_rule_commit_marks_unknown(tmp_path):
     c = central(tmp_path, FakePlane([beat("kim", NOW, [])]))
-    assert "- 확인할 수 없음(생존 신호에 규칙 판 정보가 없다)" in c.briefing()
+    assert "- 확인할 수 없음(생존 신호에 규칙 판 정보가 없습니다)" in c.briefing()
 
 
 # ---- 기한 독려 ----
@@ -153,11 +153,11 @@ def test_drafts_then_register_by_planner_only_once(tmp_path):
     lines = c.drafts(tmp_path / "wbs.xlsx")
     bid = lines[0].split("묶음 ")[1].rstrip(")")
     assert lines[0] == f"태스크 초안 1개 (묶음 {bid})"
-    assert c.register(bid, "someone")[0].startswith("등록하지 않았다: 등록 승인은 기획자만")
+    assert c.register(bid, "someone")[0].startswith("등록하지 않았습니다: 등록 승인은 기획자만")
     out = c.register(bid, "planner-id")
-    assert out[0] == f"묶음 {bid}의 태스크 1개를 등록했다: T-101"
+    assert out[0] == f"묶음 {bid}의 태스크 1개를 등록했습니다: T-101"
     assert plane.created == [("[7주-백엔드-01] 응답 캐시", ["u-oh"], "2026-12-28", "high")]
-    assert "이미 등록했다" in c.register(bid, "planner-id")[0]
+    assert "이미 등록했습니다" in c.register(bid, "planner-id")[0]
 
 
 def test_register_refuses_edited_batch(tmp_path):
@@ -167,7 +167,7 @@ def test_register_refuses_edited_batch(tmp_path):
     data = f.read()
     data["drafts"][0]["name"] = "몰래 바꿈"
     f.write(data)
-    assert "내용이 보낸 뒤 바뀌었다" in c.register(bid, "planner-id")[0]
+    assert "내용이 보낸 뒤 바뀌었습니다" in c.register(bid, "planner-id")[0]
 
 
 def test_register_partial_failure_records_created(tmp_path):
@@ -176,8 +176,8 @@ def test_register_partial_failure_records_created(tmp_path):
     c = central(tmp_path, plane, read_wbs=lambda p: rows)
     bid = c.drafts(tmp_path / "w.md")[0].split("묶음 ")[1].rstrip(")")
     out = c.register(bid, "planner-id")
-    assert "중간에 멈췄다" in out[0] and "T-101" in out[0]
-    assert "이미 등록했다: T-101" in c.register(bid, "planner-id")[0]
+    assert "중간에 멈췄습니다" in out[0] and "T-101" in out[0]
+    assert "이미 등록했습니다: T-101" in c.register(bid, "planner-id")[0]
 
 
 def test_drafts_empty_when_nothing_new(tmp_path):
@@ -192,7 +192,7 @@ def test_rule_pr_notice_once_per_pr(tmp_path):
     diff = "diff --git a/harness/AGENTS.md b/harness/AGENTS.md\n+++ b/harness/AGENTS.md\n+새 줄\n"
     c = central(tmp_path, FakePlane([]), FakeGh([pr], {12: diff}))
     lines = c.rule_pr_notice()
-    assert lines[0] == "규칙 파일을 바꾸는 PR이 열렸다: #12 규칙 (김) u12"
+    assert lines[0] == "규칙 파일을 바꾸는 PR이 열렸습니다: #12 규칙 (김) u12"
     assert lines[-1] == "  harness/AGENTS.md: +새 줄"
     assert c.rule_pr_notice() == []
 
@@ -247,7 +247,7 @@ def test_pull_harness_fast_forward_and_quiet_when_current(tmp_path):
     assert c.pull_harness() == []
     push_change(work, "harness/roles.json", "{}", version="1.1")
     lines = c.pull_harness()
-    assert lines[0].startswith("하네스를 받았다: 판 1.0 → 1.1")
+    assert lines[0].startswith("하네스를 받았습니다: 판 1.0 → 1.1")
     assert lines[1] == "바뀐 설정 파일: harness/roles.json"
     assert (local / "harness" / "roles.json").is_file()
 

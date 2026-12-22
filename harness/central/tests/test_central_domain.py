@@ -72,7 +72,7 @@ def test_stale_rule_lines_only_when_rules_changed_after_pc_commit():
 def test_briefing_says_unknown_when_heartbeats_lack_rule_commit():
     lines = d.briefing_lines(d.Briefing(date(2026, 12, 21), [], [], [], [], rules_known=False))
     assert lines[0] == "아침 브리핑 (12-22)"
-    assert "- 확인할 수 없음(생존 신호에 규칙 판 정보가 없다)" in lines
+    assert "- 확인할 수 없음(생존 신호에 규칙 판 정보가 없습니다)" in lines
     assert lines.count("- 없음") == 3
 
 
@@ -106,8 +106,8 @@ def test_machine_problems_flag_missing_sections_and_too_many_criteria():
     assert d.machine_problems(ok) == []
     bad = d.Item("2", "T-2", "b", description_html=task_html(완료_기준=["1", "2", "3", "4"], 확인_방법=["a"]))
     probs = d.machine_problems(bad)
-    assert "'목표' 칸이 없거나 비었다" in probs and "'검토자' 칸이 없거나 비었다" in probs
-    assert "완료 기준이 4줄이다(3줄 이하로 쓴다)" in probs
+    assert "'목표' 칸이 없거나 비었습니다" in probs and "'검토자' 칸이 없거나 비었습니다" in probs
+    assert "완료 기준이 4줄입니다(3줄 이하로 씁니다)" in probs
     assert any("수가 다릅니다" in p for p in probs)
 
 
@@ -169,7 +169,7 @@ def test_draft_lines_and_html():
     lines = d.draft_lines("1222-abcdef", [x])
     assert lines[0] == "태스크 초안 1개 (묶음 1222-abcdef)"
     assert "(오재석(팀 설정에 없는 이름), 마감 12-28)" in lines[1]
-    assert lines[-1] == "등록하려면 기획자가 '묶음 1222-abcdef 등록'이라고 답한다."
+    assert lines[-1] == "등록하려면 기획자가 '묶음 1222-abcdef 등록'이라고 답해 주세요."
     h = d.draft_html(x["sections"])
     assert h.startswith("<h2>목표</h2><p>- 추천 API 응답 캐시</p><h2>완료 기준</h2>")
     assert d.draft_lines("x", []) == []
@@ -181,11 +181,11 @@ def test_register_problems():
     bid = d.batch_id(x, day)
     saved = {"day": day.isoformat(), "drafts": x}
     assert d.register_problems(bid, saved, "p", "p", {}) == []
-    assert d.register_problems(bid, saved, "m", "p", {}) == ["등록 승인은 기획자만 할 수 있다"]
-    assert d.register_problems("x", None, "p", "p", {}) == ["묶음 x가 없다"]
+    assert d.register_problems(bid, saved, "m", "p", {}) == ["등록 승인은 기획자만 할 수 있습니다"]
+    assert d.register_problems("x", None, "p", "p", {}) == ["묶음 x가 없습니다"]
     changed = {"day": day.isoformat(), "drafts": [dict(x[0], name="바뀜")]}
-    assert "내용이 보낸 뒤 바뀌었다" in d.register_problems(bid, changed, "p", "p", {})[0]
-    assert "이미 등록했다" in d.register_problems(bid, saved, "p", "p", {bid: ["T-1"]})[0]
+    assert "내용이 보낸 뒤 바뀌었습니다" in d.register_problems(bid, changed, "p", "p", {})[0]
+    assert "이미 등록했습니다" in d.register_problems(bid, saved, "p", "p", {bid: ["T-1"]})[0]
 
 
 # ---- 규칙 PR ----
@@ -219,7 +219,7 @@ def test_rule_diff_lines_only_rule_file_changes():
 def test_rule_pr_lines():
     p = d.PullRequest(3, "규칙 정리", "https://x/3", author="kim", files=("web/AGENTS.md", "web/a.py"))
     assert d.rule_pr_lines(p, ["web/AGENTS.md: +x"], {"kim": "김"}) == [
-        "규칙 파일을 바꾸는 PR이 열렸다: #3 규칙 정리 (김) https://x/3", "규칙 파일: web/AGENTS.md",
+        "규칙 파일을 바꾸는 PR이 열렸습니다: #3 규칙 정리 (김) https://x/3", "규칙 파일: web/AGENTS.md",
         "  web/AGENTS.md: +x"]
 
 
@@ -231,7 +231,7 @@ def test_harness_pull_lines_cases():
     assert "fast-forward 불가" in d.harness_pull_lines(d.Pull(behind=True))[0]
     lines = d.harness_pull_lines(d.Pull([], True, True, "1.0", "1.1", "c" * 40,
                                         ["harness/roles.json", "harness/hermes_flow/SOUL.template.md", "README.md"]))
-    assert lines[0] == "하네스를 받았다: 판 1.0 → 1.1 (커밋 ccccccc)"
+    assert lines[0] == "하네스를 받았습니다: 판 1.0 → 1.1 (커밋 ccccccc)"
     assert lines[1] == "바뀐 설정 파일: harness/roles.json, harness/hermes_flow/SOUL.template.md"
     assert "설치 스크립트" in lines[2]
 
