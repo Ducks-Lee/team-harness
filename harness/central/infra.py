@@ -4,9 +4,12 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -17,6 +20,7 @@ from harness.hermes_flow.plane import PlaneClient
 from harness.hermes_flow.settings import Team, hermes_home, load_team, plane_api_key
 from harness.rules_notify import repo_slug
 
+from harness.central.digest import ArchiveFile
 from harness.central.domain import Item, PullRequest
 
 # ---- 설정 ----
@@ -33,6 +37,7 @@ class CentralSettings:
     wbs_file: Path | None = None
     qa_skill_dir: Path | None = None  # 질문 봇 프로필의 skills/team-knowledge/team-rules
     knowledge_files: list[str] = field(default_factory=list)  # 팀 저장소 dev에서 읽을 규칙 파일
+    archive_dir: Path | None = None  # 대화 기록 보관 폴더(Nextcloud 동기화 폴더). 매일 정리가 읽는다
 
 
 DEFAULT_KNOWLEDGE = ["harness/AGENTS.md", "harness/context.md"]
@@ -58,7 +63,8 @@ def load_central(home: Path | None = None) -> CentralSettings:
                            notice_channel_id=str(raw.get("notice_channel_id") or ""),
                            wbs_file=_opt_path(raw, "wbs_file"),
                            qa_skill_dir=_opt_path(raw, "qa_skill_dir"),
-                           knowledge_files=raw.get("knowledge_files") or list(DEFAULT_KNOWLEDGE))
+                           knowledge_files=raw.get("knowledge_files") or list(DEFAULT_KNOWLEDGE),
+                           archive_dir=_opt_path(raw, "archive_dir"))
 
 
 # ---- 기록 파일 ----
@@ -229,3 +235,83 @@ def to_pr(x: dict) -> PullRequest:
                        author=(x.get("author") or {}).get("login", ""), draft=bool(x.get("isDraft")),
                        reviewers=tuple(r for r in reviewers if r), created_at=_time(x.get("createdAt")),
                        files=tuple(f.get("path", "") for f in x.get("files") or []), head=x.get("headRefOid", ""))
+
+
+# ---- 대화 기록 보관 폴더 ----
+
+class Archive:
+    """팀원 PC가 올린 기록을 읽기만 한다. 팀원 폴더 바로 아래 파일과 claude/, codex/ 아래 대화 파일만 본다."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def files(self) -> list[ArchiveFile]:
+        if not self.root.is_dir():
+            raise FileNotFoundError(f"보관 폴더가 없다: {self.root}. Nextcloud 동기화를 확인한다")
+        out = []
+        for member in sorted(p for p in self.root.iterdir() if p.is_dir()):
+            paths = [*member.glob("hermes-*.json"), *member.glob("claude/*.jsonl"), *member.glob("codex/*.jsonl")]
+            for path in sorted(paths):
+                data = path.read_bytes()
+                out.append(ArchiveFile(path.relative_to(self.root).as_posix(), hashlib.sha256(data).hexdigest(),
+                                       path.stat().st_mtime))
+        return out
+
+    def read(self, rel: str) -> str:
+        return (self.root / rel).read_text(encoding="utf-8", errors="replace")
+
+
+# ---- 팀 맥락 PR 올리기 ----
+
+def _tail(text: str, n: int = 15) -> list[str]:
+    return [x for x in text.strip().splitlines() if x.strip()][-n:]
+
+
+class ContextPublisher:
+    """팀 저장소에서 임시 작업 폴더를 만들어 파일 하나를 바꾸고 push와 PR까지 한다. 끝나면 임시 폴더를 지운다."""
+
+    def __init__(self, team_git: Git, slug: str):
+        self.git = team_git
+        self.slug = slug
+
+    def login(self) -> str:
+        r = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", check=False)
+        return r.stdout.strip()
+
+    def existing_branches(self, prefix: str) -> set[str]:
+        local = self.git.run("branch", "--list", f"{prefix}*", "--format=%(refname:short)").split()
+        remote = self.git.run("ls-remote", "--heads", self.git.remote, f"{prefix}*").splitlines()
+        return set(local) | {x.split("refs/heads/", 1)[-1] for x in remote if "refs/heads/" in x}
+
+    def publish(self, change: dict) -> tuple[bool, list[str]]:
+        """change: branch, base(커밋), path, content, title, body, reviewers, base_branch."""
+        tmp = Path(tempfile.mkdtemp(prefix="context-pr-"))
+        work = tmp / "repo"
+        branch = change["branch"]
+        made = False
+        try:
+            self.git.run("worktree", "add", "-q", "-b", branch, str(work), change["base"])
+            made = True
+            target = work / change["path"]
+            target.write_text(change["content"], encoding="utf-8", newline="\n")
+            wt = Git(work, self.git.remote)
+            wt.run("add", change["path"])
+            wt.run("commit", "-q", "-m", change["title"], "-m", change["body"])
+            r = subprocess.run(["git", "-C", str(work), "push", "-u", self.git.remote, branch], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", check=False)
+            if r.returncode != 0:
+                return False, ["push가 막혀 PR을 올리지 않았습니다. push 출력 끝부분:", *_tail(r.stdout + r.stderr)]
+            args = ["gh", "pr", "create", "--repo", self.slug, "--base", change["base_branch"], "--head", branch,
+                    "--title", change["title"], "--body", change["body"]]
+            if change["reviewers"]:
+                args += ["--reviewer", ",".join(change["reviewers"])]
+            r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            if r.returncode != 0:
+                return False, [f"브랜치 {branch}는 올렸지만 PR을 만들지 못했습니다:", *_tail(r.stderr)]
+            return True, [r.stdout.strip()]
+        finally:
+            if made:  # 이 명령이 만든 작업 폴더와 로컬 브랜치만 지운다(원격 브랜치는 PR이 쓴다)
+                self.git.run("worktree", "remove", "--force", str(work), check=False)
+                self.git.run("branch", "-D", branch, check=False)
+            shutil.rmtree(tmp, ignore_errors=True)

@@ -26,8 +26,8 @@ class Job:
         return f"{self.name}.py"
 
 
-def jobs(members: dict[str, str], planner_channel: str, notice_channel: str) -> list[Job]:
-    """members: GitHub 로그인 → 팀원 전용 채널 ID."""
+def jobs(members: dict[str, str], planner_channel: str, notice_channel: str, context: bool = False) -> list[Job]:
+    """members: GitHub 로그인 → 팀원 전용 채널 ID. context: 대화 기록 보관 폴더가 설정돼 매일 정리를 돌릴 수 있다."""
     out = [
         Job("central-briefing", ("briefing",), "0 9 * * *", notice_channel),
         Job("central-precheck", ("precheck",), "every 30m", planner_channel, agent=True, prompt=PRECHECK_PROMPT),
@@ -35,6 +35,9 @@ def jobs(members: dict[str, str], planner_channel: str, notice_channel: str) -> 
         Job("central-pull-harness", ("pull-harness",), "0 8 * * *", planner_channel),
         Job("central-knowledge", ("refresh-knowledge",), "every 1h", "local"),
     ]
+    if context:
+        out.append(Job("central-context", ("context-digest",), "0 19 * * *", planner_channel, agent=True,
+                       prompt=PRECHECK_PROMPT))
     for login, channel in sorted(members.items()):
         out.append(Job(f"central-nudge-{login.lower()}", ("nudge", "--member", login), "0 10 * * *", channel))
     return out

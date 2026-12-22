@@ -4,11 +4,13 @@
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from harness.central import digest as dg
 from harness.central import domain as d
 from harness.central.infra import CentralSettings, JsonFile
 
@@ -21,6 +23,8 @@ class Ports:
     harness_git: object
     gh: object
     read_wbs: Callable | None = None
+    archive: object | None = None  # 대화 기록 보관 폴더(매일 정리)
+    publisher: object | None = None  # 팀 맥락 PR 올리기
 
 
 class Central:
@@ -31,6 +35,8 @@ class Central:
         self.harness_git = ports.harness_git
         self.gh = ports.gh
         self.read_wbs = ports.read_wbs
+        self.archive = ports.archive
+        self.publisher = ports.publisher
         self._now = now or (lambda: datetime.now().astimezone())
 
     def now(self) -> datetime:
@@ -174,6 +180,86 @@ class Central:
                 rec[str(p.number)] = p.head
         return lines
 
+    # ---- 매일 정리 → 팀 맥락 PR ----
+
+    def context_digest(self) -> list[str]:
+        """보관 폴더의 새 기록을 요약해 에이전트가 읽을 형식으로 낸다.
+
+        묶음(대화 하나, 스킬 수정 하나, 태스크 상태 하나)마다 처리 기록을 따로 남긴다. 낸 묶음만 처리한 것으로 적고,
+        길이 예산 때문에 못 낸 묶음은 다음 정리에 다시 나온다.
+        """
+        if self.archive is None:
+            raise ValueError("중앙 설정 archive_dir(대화 기록 보관 폴더)가 없다")
+        with self.file("context_digest").editing() as rec:
+            seen = rec.setdefault("seen", {})
+            skill_ids = set(rec.get("skill_ids") or [])
+            units = []
+            for f in dg.changed_files(self.archive.files(), seen):
+                units += self._digest_units(f, self.archive.read(f.rel), seen.get(f.rel) or {}, skill_ids)
+            if not any(u["block"] for u in units):
+                for u in units:  # 낼 것이 없는 기록(빈 대화 등)도 다시 읽지 않게 적는다
+                    _mark(u, seen, skill_ids)
+                rec["skill_ids"] = sorted(skill_ids)
+                return []
+            base_sha = self.team_git.fetch(self.s.team.base_branch)
+            instruction = dg.context_instruction(self.s.team_repo.as_posix(), self._command(), base_sha)
+            shown = [u for u in units if u["block"]]
+            n = dg.fit_blocks([u["block"] for u in shown], dg.OUTPUT_LIMIT - len(instruction) - 400)
+            kept = shown[:n]
+            totals = {"sessions": 0, "skills": 0, "flows": 0, "precheck": 0, "no_verify": 0}
+            for u in kept:
+                for k, v in u["counts"].items():
+                    totals[k] += v
+            done = {id(u) for u in kept} | {id(u) for u in units if not u["block"]}
+            for u in units:
+                if id(u) in done:
+                    _mark(u, seen, skill_ids)
+            rec["skill_ids"] = sorted(skill_ids)
+        return dg.digest_lines(instruction, [u["block"] for u in kept], totals, len(shown) - n)
+
+    def _command(self) -> str:
+        cli = (self.s.harness_repo / "harness" / "central" / "cli.py").as_posix()
+        return f'python "{cli}" --home "{self.s.home.as_posix()}"'
+
+    def _digest_units(self, f: dg.ArchiveFile, text: str, before: dict, skill_ids: set) -> list[dict]:
+        """기록 파일 하나를 묶음 목록으로. 묶음마다 처리했을 때 남길 기록(seen, skill_id)을 붙인다."""
+        entry = {"sha": f.sha, "lines": len(text.splitlines()), "head": dg.head_hash(text, len(text.splitlines()))}
+        if f.kind in ("claude", "codex"):
+            part = dg.new_part(text, int(before.get("lines") or 0), str(before.get("head") or ""))
+            s = (dg.summarize_claude if f.kind == "claude" else dg.summarize_codex)(part)
+            block = [] if s.empty() else dg.session_block(f, s)
+            counts = {"sessions": 1, "precheck": s.precheck, "no_verify": s.no_verify} if block else {}
+            return [{"rel": f.rel, "entry": entry, "block": block, "counts": counts}]
+        data = _json(text)
+        if f.kind == "flow":
+            return [{"rel": f.rel, "entry": entry, "block": dg.flow_block(f, data), "counts": {"flows": 1}}]
+        new = [c for c in data.get("changes") or [] if isinstance(c, dict) and str(c.get("id")) not in skill_ids]
+        units = [{"skill_id": str(c.get("id")), "block": dg.skill_block(f, c), "counts": {"skills": 1}} for c in new]
+        # 파일 자체는 마지막 묶음까지 낸 뒤에만 처리한 것으로 적는다(중간에 끊기면 다음에 남은 것을 낸다)
+        if units:
+            units[-1].update(rel=f.rel, entry=entry)
+        else:
+            units = [{"rel": f.rel, "entry": entry, "block": [], "counts": {}}]
+        return units
+
+    def context_pr(self, content: str, summary: str, base_sha: str) -> list[str]:
+        """에이전트가 쓴 새 팀 맥락으로 PR을 올린다. 막는 조건에 걸리면 이유만 돌려준다."""
+        base_branch = self.s.team.base_branch
+        base = self.team_git.fetch(base_branch)
+        old = self.team_git.show(base, dg.CONTEXT_PATH) or ""
+        agents = self.team_git.show(base, dg.AGENTS_PATH) or ""
+        at_base = self.team_git.show(base_sha, dg.CONTEXT_PATH) if base_sha else None
+        problems = dg.stale_base_problems(base_sha, at_base, old) or dg.context_pr_problems(content, old, agents, summary)
+        if problems:
+            return ["팀 맥락 PR을 올리지 않았습니다: " + "; ".join(problems)]
+        day = self.now().date()
+        branch = dg.pr_branch(day, self.publisher.existing_branches(dg.PR_PREFIX))
+        ok, lines = self.publisher.publish({
+            "branch": branch, "base": base, "path": dg.CONTEXT_PATH, "content": dg.normalize(content),
+            "title": dg.pr_title(day), "body": dg.pr_body(summary), "base_branch": base_branch,
+            "reviewers": dg.reviewers(self.s.team.members, self.publisher.login())})
+        return [f"팀 맥락 PR을 올렸습니다: {lines[0]}"] if ok else lines
+
     # ---- 하네스 받기 ----
 
     def pull_harness(self, branch: str = "main") -> list[str]:
@@ -226,3 +312,18 @@ def pull_harness(g, branch: str = "main") -> list[str]:
     g.ff_merge(target)
     new_version = (g.show(target, "VERSION") or "?").strip()
     return d.harness_pull_lines(d.Pull([], True, True, old_version, new_version, target, changed))
+
+
+def _mark(unit: dict, seen: dict, skill_ids: set) -> None:
+    if unit.get("skill_id"):
+        skill_ids.add(unit["skill_id"])
+    if unit.get("rel"):
+        seen[unit["rel"]] = unit["entry"]
+
+
+def _json(text: str) -> dict:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}

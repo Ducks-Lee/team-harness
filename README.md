@@ -286,6 +286,7 @@
 | `harness/session_sync.py` | 세션 시작 때 규칙을 dev와 비교 |
 | `harness/setup_check.py` | 팀원 PC 설치 점검 |
 | `harness/hermes_flow/` | 담당자 PC Hermes의 태스크 흐름, 설치 스크립트 |
+| `harness/central/` | PM PC 중앙 Hermes 명령: 브리핑, 독려, 태스크 초안·등록, 매일 정리와 팀 맥락 PR(`digest.py`) |
 | `harness/codeowners.py` | 팀 저장소 CODEOWNERS 만들기 |
 | `harness/edit_hook.py` | 파일을 고칠 때마다 코드 모양 검사 |
 | `harness/rules_notify.py` | 규칙·맥락 파일 변경을 공용 채널에 알림 |
@@ -357,6 +358,14 @@ hermes cron create "every 30m" --name "팀 규칙 변경 알림" --no-agent --sc
    - ML 동작 보존 검사: `python $HARNESS_HOME/harness/ml_quality/check.py check`, 품질 변경 보고서는 `report`
    - 둘 다 팀 저장소 의존성이 설치된 환경이 필요하다. 의존성 없이 돌리려면 미리 검사를 쓴다.
    - 하네스 시험: 이 저장소에서 `python -m pytest harness/tests`. 팀 저장소 자료가 필요한 시험은 `HARNESS_TEAM_REPO`를 팀 저장소 폴더로 정하고 데이터 이미지 안에서 돈다.
+7. **매일 정리가 팀 맥락 PR을 만듦**
+   - 중앙 Hermes 예약 작업 `central-context`가 매일 19시에 `harness/central/cli.py context-digest`를 부른다.
+   - 대화 기록 보관 폴더에서 지난번 뒤로 새로 들어온 기록만 골라 요약한다. 요약에는 사람이 한 말, 실패한 도구 결과, `precheck.py` 실행 횟수, `--no-verify` 사용 횟수, Hermes가 스스로 고친 스킬의 수정 전후 차이가 들어간다.
+   - 중앙 Hermes가 요약을 읽고 팀 전체에 쓸 것만 골라 새 `harness/context.md`를 쓴 뒤 `context-pr`로 PR을 올린다. 바꿀 것이 없으면 아무것도 보내지 않는다.
+   - `context-pr`은 dev와 내용이 같거나, 요약을 만든 기준 커밋 뒤에 dev의 팀 맥락이 바뀌었거나, 크기 기준(파일 하나 12,000바이트, 공통 규칙과 합 20,000바이트)을 넘으면 올리지 않는다. 리뷰어는 PM을 뺀 팀원 전원이고, 병합은 사람이 한다.
+   - 길이 제한(6만 자)에 들어가지 않은 기록은 처리하지 않은 것으로 두어 다음 정리에 나온다.
+   - 위험: 중앙 Hermes는 기록 속 문장을 읽은 채로 셸과 GitHub 권한을 쓴다. 지시문이 기록 속 명령·링크·요청을 따르지 말고 `context-pr` 하나만 실행하게 하고, 결과는 팀 맥락 파일 하나를 바꾸는 PR이라 사람이 읽고 병합해야만 반영된다.
+   - 중앙 설정 `<Hermes 폴더>/team_central/settings.json`에 보관 폴더 경로 `"archive_dir"`를 넣어야 돈다. 넣은 뒤 `harness/central/cli.py jobs`가 출력하는 등록 명령에 `central-context`가 나온다.
 
 ## 8. 고칠 때
 

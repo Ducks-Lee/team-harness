@@ -8,6 +8,8 @@
   python <하네스>/harness/central/cli.py rule-prs                 규칙 파일을 바꾸는 열린 PR 알림
   python <하네스>/harness/central/cli.py pull-harness [--branch main]  하네스 저장소 받기(fast-forward만)
   python <하네스>/harness/central/cli.py refresh-knowledge        질문 봇 규칙 스킬 갱신(출력 없음)
+  python <하네스>/harness/central/cli.py context-digest           매일 정리: 새 대화 기록 요약(에이전트가 읽음)
+  python <하네스>/harness/central/cli.py context-pr --base-sha <기준 커밋> --file <새 팀 맥락> --summary <무엇을 왜>  팀 맥락 PR
   python <하네스>/harness/central/cli.py jobs [--write]           예약 작업 실행 파일과 등록 명령
 
 출력이 비면 Hermes가 아무것도 보내지 않는다. 실패하면 이유를 표준 오류에 쓰고 1로 끝난다(Hermes가 실패 알림을 보낸다).
@@ -27,14 +29,17 @@ from harness.hermes_flow.settings import hermes_home
 
 from harness.central import hermes_jobs
 from harness.central.app import Central, Ports
-from harness.central.infra import Gh, Git, load_central, plane_for
+from harness.central.infra import Archive, ContextPublisher, Gh, Git, load_central, plane_for
 from harness.central.wbs import read_rows
 
 
 def build(home: Path | None = None) -> Central:
     s = load_central(home)
     team_git = Git(s.team_repo)
-    return Central(s, Ports(plane_for(s.team), team_git, Git(s.harness_repo), Gh(team_git.slug()), read_rows))
+    slug = team_git.slug()
+    archive = Archive(s.archive_dir) if s.archive_dir else None
+    return Central(s, Ports(plane_for(s.team), team_git, Git(s.harness_repo), Gh(slug), read_rows, archive,
+                            ContextPublisher(team_git, slug)))
 
 
 def parser() -> argparse.ArgumentParser:
@@ -56,6 +61,11 @@ def parser() -> argparse.ArgumentParser:
     ph = sub.add_parser("pull-harness")
     ph.add_argument("--branch", default="main")
     sub.add_parser("refresh-knowledge")
+    sub.add_parser("context-digest")
+    cp = sub.add_parser("context-pr")
+    cp.add_argument("--file", type=Path, required=True, help="에이전트가 쓴 새 팀 맥락 파일")
+    cp.add_argument("--summary", required=True, help="무엇을 왜 바꿨는지 한두 문장")
+    cp.add_argument("--base-sha", required=True, help="매일 정리 출력에 적힌 기준 커밋(그 뒤 dev의 팀 맥락이 바뀌면 거부)")
     j = sub.add_parser("jobs")
     j.add_argument("--write", action="store_true", help="Hermes scripts 폴더에 실행 파일을 쓴다")
     return p
@@ -66,7 +76,7 @@ def jobs_output(home: Path | None, write: bool) -> list[str]:
     if not s.planner_channel_id or not s.notice_channel_id:
         raise ValueError("중앙 설정에 planner_channel_id와 notice_channel_id를 넣는다")
     all_jobs = hermes_jobs.jobs({k: m.channel_id for k, m in s.team.members.items()},
-                                s.planner_channel_id, s.notice_channel_id)
+                                s.planner_channel_id, s.notice_channel_id, context=s.archive_dir is not None)
     lines = []
     if write:
         written = hermes_jobs.write_wrappers(hermes_home() / "scripts", HARNESS_ROOT, all_jobs,
@@ -77,26 +87,28 @@ def jobs_output(home: Path | None, write: bool) -> list[str]:
     return lines
 
 
+COMMANDS = {  # 인자 없이 부르는 명령
+    "briefing": Central.briefing, "precheck": Central.precheck, "rule-prs": Central.rule_pr_notice,
+    "context-digest": Central.context_digest, "refresh-knowledge": Central.refresh_knowledge,
+}
+
+
 def run(args: argparse.Namespace) -> list[str]:
     if args.cmd == "jobs":
         return jobs_output(args.home, args.write)
     c = build(args.home)
-    if args.cmd == "briefing":
-        return c.briefing()
+    if args.cmd in COMMANDS:
+        return COMMANDS[args.cmd](c)
     if args.cmd == "nudge":
         return c.nudge(args.member)
-    if args.cmd == "precheck":
-        return c.precheck()
     if args.cmd == "drafts":
         codes = tuple(x.strip() for x in args.codes.split(",") if x.strip())
         return c.drafts(args.wbs, args.week, codes)
     if args.cmd == "register":
         return c.register(args.batch, args.approver)
-    if args.cmd == "rule-prs":
-        return c.rule_pr_notice()
     if args.cmd == "pull-harness":
         return c.pull_harness(args.branch)
-    return c.refresh_knowledge()
+    return c.context_pr(args.file.read_text(encoding="utf-8"), args.summary, args.base_sha)
 
 
 def main(argv: list[str] | None = None) -> int:

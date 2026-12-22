@@ -319,6 +319,8 @@ def test_jobs_commands_and_wrappers(tmp_path):
     names = [j.name for j in all_jobs]
     assert names == ["central-briefing", "central-precheck", "central-rule-prs", "central-pull-harness",
                      "central-knowledge", "central-nudge-kim"]
+    with_context = [j.name for j in hermes_jobs.jobs({"Kim": "c-kim"}, "c-plan", "c-notice", context=True)]
+    assert "central-context" in with_context and "central-context" not in names
     cmds = {j.name: hermes_jobs.cron_command(j) for j in all_jobs}
     assert cmds["central-briefing"] == ("hermes cron create --name central-briefing --script central-briefing.py "
                                         "--deliver discord:c-notice --no-wrap-response --no-agent '0 9 * * *'")
