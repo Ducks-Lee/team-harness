@@ -23,6 +23,16 @@ MANUAL_GROUPS = STARTABLE_GROUPS | {"started"}  # 담당자가 직접 시작할 
 FINISHED_GROUPS = {"completed", "cancelled"}
 
 
+def _stop_for_human(data: dict, ref: str, reason: str) -> None:
+    """사람 필요로 멈춘다. 이어 하기가 돌아갈 단계를 처음 멈출 때 한 번만 남긴다."""
+    run = data["running"].get(ref)
+    if not run:
+        return
+    if run.get("phase") != "human":
+        run["stopped_phase"] = run.get("phase", "coding")
+    run.update(phase="human", human_reason=reason)
+
+
 class Flow:
     def __init__(self, settings: Settings, plane, git, store, now=None):
         self.s = settings
@@ -119,13 +129,18 @@ class Flow:
             return self.approve(cmd.refs[0], actor_id, session_actor_id)
         if cmd.kind == "changes":
             return self.request_changes(cmd.refs[0], cmd.note, actor_id, session_actor_id)
+        if cmd.kind == "resume":
+            return self.resume(cmd.refs[0], actor_id, session_actor_id)
+        if cmd.kind == "restart":
+            return self.restart(cmd.refs[0], actor_id, session_actor_id)
         if cmd.kind in ("auto_on", "auto_off"):
             state = d.auto_state(cmd, self.now())
             with self.store.editing() as data:
                 data["auto"] = state
             return [d.describe_auto(state)]
         return [("알아듣지 못한 명령입니다. 예: \"1 시작\", \"MLO01T5R-12 시작\", \"MLO01T5R-12 승인\", "
-                 "\"MLO01T5R-12 수정 요청 <내용>\", \"자동 켜기 2시간\", \"자동 끄기\"")]
+                 "\"MLO01T5R-12 수정 요청 <내용>\", \"MLO01T5R-12 이어 하기\", \"MLO01T5R-12 테스트부터 다시\", "
+                 "\"자동 켜기 2시간\", \"자동 끄기\"")]
 
     def start(self, refs: tuple[str, ...]) -> list[str]:
         data = self.store.read()
@@ -219,9 +234,7 @@ class Flow:
                     return [f"[{ref}] 열린 PR이 있습니다. PR을 닫은 뒤 다시 시작해 주세요: {old['pr_url']}"]
             data.setdefault("kept", []).append({**old, "ref": ref, "kept_at": self.now().isoformat()})
             del data["running"][ref]
-        attempt = old.get("attempt", 1) + 1
-        while self.git.branch_exists(self.s.team_repo, d.branch_name(ref, attempt)):
-            attempt += 1
+        attempt = old.get("attempt", 1) + 1  # 남은 브랜치는 _start_one이 피한다(실패하면 아래에서 되돌린다)
         try:
             lines = self._start_one(ref, attempt)
         except Exception:
@@ -337,9 +350,39 @@ class Flow:
         task = self.plane.item(ref)
         self.plane.comment(task.id, f"사람 필요: {reason}")
         with self.store.editing() as data:
-            if ref in data["running"]:
-                data["running"][ref]["phase"] = "human"
-        return [f"⚠️ **[{ref}] 사람 확인이 필요합니다**\n- 이유: {reason}"]
+            _stop_for_human(data, ref, reason)
+        return [f"⚠️ **[{ref}] 사람 확인이 필요합니다**\n- 이유: {reason}",
+                "\n".join([f"원인을 해결했으면: [이어 하기] 버튼 또는 `{ref} 이어 하기`",
+                           f"테스트가 틀렸으면: [테스트부터 다시] 버튼 또는 `{ref} 테스트부터 다시`",
+                           "글로 보낼 때: 이 스레드에서는 그냥, 채널에서는 봇을 멘션하고 보냅니다"])]
+
+    def resume(self, ref: str, actor_id: str = "", session_actor_id: str = "") -> list[str]:
+        """사람 필요로 멈춘 태스크를 멈춘 단계로 되돌린다. 담당자 본인만."""
+        problem = d.approver_problem(actor_id, self.s.member.discord_id, session_actor_id)
+        if problem:
+            return [f"명령을 받지 않았습니다: {problem}"]
+        with self.store.editing() as data:
+            run = data["running"].get(ref)
+            if not run:
+                return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아닙니다"]
+            if run.get("phase") != "human":
+                return [f"[{ref}] 사람 확인을 기다리는 태스크가 아닙니다(지금 단계: {d.PHASE_NAMES.get(run.get('phase'), run.get('phase'))})"]
+            phase = run.get("stopped_phase", "coding")
+            if phase in d.ACTIVE_PHASES:  # 멈춘 사이 다른 태스크가 시작됐을 수 있다
+                others = [r for r in self.running(data) if r.ref != ref]
+                blocker = d.start_blocker(others, (), limit=d.MAX_PARALLEL)
+                if blocker:
+                    return [f"[{ref}] 이어 하지 않았습니다: {blocker}. 다른 태스크가 끝난 뒤 다시 보내 주세요"]
+            reason = run.pop("human_reason", "")
+            run.pop("stopped_phase", None)
+            run["phase"] = phase
+        lines = ["\n".join([f"▶️ **[{ref}] 이어 합니다**", f"- 멈췄던 이유: {reason or '(기록 없음)'}",
+                            f"- 이어 할 단계: {d.PHASE_NAMES.get(phase, phase)}"])]
+        try:
+            self.plane.comment(run["id"], "담당자가 원인을 해결해 멈춘 단계부터 이어 합니다.")
+        except Exception as e:  # noqa: BLE001 - 댓글 실패로 이어 하기를 되돌리지 않는다
+            lines.append(f"(Plane 댓글을 달지 못했습니다: {e})")
+        return lines
 
     # ---- 주기 확인: 병합 → 완료 ----
 
@@ -391,8 +434,7 @@ class Flow:
             return [f"[{ref}] 병합을 확인하고 Plane 태스크를 완료로 옮겼습니다. {note}", *self.candidates()]
         if state == "CLOSED":
             with self.store.editing() as data:
-                if ref in data["running"]:
-                    data["running"][ref]["phase"] = "human"
+                _stop_for_human(data, ref, f"PR이 병합되지 않고 닫혔습니다: {url}")
             return [f"[{ref}] PR이 병합되지 않고 닫혔습니다. 담당자가 확인해 주세요: {url}"]
         return []
 
@@ -490,9 +532,7 @@ class Flow:
         run = self.store.read()["running"].get(ref)
         if not run:
             return [f"[{ref}] 이 PC에서 처리 중인 태스크가 아닙니다"]
-        names = {"starting": "시작 중", "coding": "코딩 중", "review": "담당자 검수 대기", "pr": "PR 병합 대기",
-                 "human": "사람 필요"}
-        line = (f"[{ref}] {names.get(run.get('phase'), run.get('phase'))}. 브랜치 {run['branch']}, "
+        line = (f"[{ref}] {d.PHASE_NAMES.get(run.get('phase'), run.get('phase'))}. 브랜치 {run['branch']}, "
                 f"작업 폴더 {run['path']}, 시작 {run.get('started_at', '')[:16]}")
         extra = [f"검수할 커밋 {run['reviewed_sha'][:12]}"] if run.get("phase") == "review" and run.get("reviewed_sha") else []
         extra += [f"PR {run['pr_url']}"] if run.get("pr_url") else []

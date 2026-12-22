@@ -812,3 +812,65 @@ def test_start_uses_next_branch_number_when_old_branch_of_reopened_task_remains(
     git.branches.update({"agent/t-1", "agent/t-1-2"})  # 다시 연 태스크의 옛 브랜치가 남아 있음
     out = flow.handle("T-1 시작", "1")
     assert "agent/t-1-3" in out[0] and ("worktree", "agent/t-1-3", "dev") in git.calls
+
+
+def test_need_human_offers_resume_and_resume_returns_to_stopped_phase():
+    flow, _plane, _git, store = make_flow([task(1)])
+    flow.handle("T-1 시작", "1")
+    out = flow.need_human("T-1", "저장소 주소 차단")
+    assert "[이어 하기]" in out[1] and "T-1 테스트부터 다시" in out[1]
+    assert store.data["running"]["T-1"]["phase"] == "human"
+    assert "명령을 받지 않았습니다" in flow.handle("T-1 이어 하기", "2")[0]  # 담당자 본인만
+    back = flow.handle("T-1 이어 하기", "1")
+    run = store.data["running"]["T-1"]
+    assert "이어 합니다" in back[0] and "저장소 주소 차단" in back[0] and "코딩 중" in back[0]
+    assert run["phase"] == "coding" and "stopped_phase" not in run and "human_reason" not in run
+    assert "사람 확인을 기다리는" in flow.handle("T-1 이어 하기", "1")[0]
+
+
+def test_review_phase_is_kept_when_human_is_needed_twice():
+    flow, _plane, _git, store = make_flow([task(1)])
+    flow.handle("T-1 시작", "1")
+    store.data["running"]["T-1"]["phase"] = "review"
+    flow.need_human("T-1", "a")
+    flow.need_human("T-1", "b")  # 두 번 멈춰도 처음 멈춘 단계를 잊지 않는다
+    assert "담당자 검수 대기" in flow.handle("T-1 이어 하기", "1")[0]
+
+
+def test_restart_by_text_command():
+    assert d.parse_command("MLO01T5R-3 테스트부터 다시") == d.Command("restart", refs=("MLO01T5R-3",))
+    assert d.parse_command("mlo01t5r-3 이어하기") == d.Command("resume", refs=("MLO01T5R-3",))
+
+
+def test_auto_start_sends_start_notice_to_channel_at_once(monkeypatch):
+    from harness.hermes_flow import cli
+    flow, _plane, _git, store = make_flow([task(1)])
+    store.data["auto"] = {"mode": "always"}
+    sent = []
+    monkeypatch.setattr(cli, "notify_channel", lambda ch, text: sent.append((ch, text)) or [])
+    lines = cli.run(cli.parser().parse_args(["auto-start", "T-1"]), flow)
+    assert "시작했습니다" in lines[0] and sent and sent[0][0] == "10" and "agent/t-1" in sent[0][1]
+
+
+def test_resume_respects_parallel_limit_and_survives_comment_failure():
+    flow, plane, _git, store = make_flow([task(1)])
+    flow.handle("T-1 시작", "1")
+    flow.need_human("T-1", "x")
+    for i, scope in enumerate(("a", "b", "c")):
+        store.data["running"][f"X-{i}"] = {"scope": [scope], "phase": "coding"}
+    assert "상한" in flow.handle("T-1 이어 하기", "1")[0] and store.data["running"]["T-1"]["phase"] == "human"
+    for i in range(3):
+        del store.data["running"][f"X-{i}"]
+    plane.comment = lambda *a: (_ for _ in ()).throw(RuntimeError("plane down"))
+    out = flow.handle("T-1 이어 하기", "1")
+    assert "이어 합니다" in out[0] and "Plane 댓글을 달지 못했습니다" in out[1]
+    assert store.data["running"]["T-1"]["phase"] == "coding"
+
+
+def test_closed_pr_stop_resumes_to_pr_phase():
+    flow, _plane, _git, store = make_flow([task(1)])
+    flow.handle("T-1 시작", "1")
+    store.data["running"]["T-1"]["phase"] = "pr"
+    from harness.hermes_flow.flow import _stop_for_human
+    _stop_for_human(store.data, "T-1", "PR이 닫혔습니다")
+    assert "PR 병합 대기" in flow.handle("T-1 이어 하기", "1")[0]

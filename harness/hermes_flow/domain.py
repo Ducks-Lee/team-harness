@@ -240,6 +240,10 @@ def short_name(task: Task) -> str:
     return _NAME_CODE.sub("", task.name, count=1)
 _APPROVE = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*승인$")
 _CHANGES = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*수정\s*요청\s*[:：]?\s*(.*)$")
+PHASE_NAMES = {"starting": "시작 중", "coding": "코딩 중", "review": "담당자 검수 대기", "pr": "PR 병합 대기",
+               "human": "사람 필요"}
+_RESUME = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*이어\s*하기$")
+_RESTART = re.compile(r"^([A-Za-z][A-Za-z0-9]*-\d+)\s*테스트부터\s*다시$")
 
 
 def parse_command(text: str) -> Command:
@@ -262,6 +266,10 @@ def parse_command(text: str) -> Command:
     m = _CHANGES.match(s)
     if m:
         return Command("changes", refs=(m.group(1).upper(),), note=m.group(2).strip())
+    for kind, pattern in (("resume", _RESUME), ("restart", _RESTART)):
+        m = pattern.match(s)
+        if m:
+            return Command(kind, refs=(m.group(1).upper(),))
     m = _START.match(s)
     if m:
         refs = tuple(p for p in re.split(r"[,\s]+", m.group(1)) if p)

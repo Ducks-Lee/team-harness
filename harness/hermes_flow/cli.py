@@ -42,6 +42,19 @@ def build_flow() -> Flow:
     return Flow(s, plane, GitOps(ROOT), Store(cfg.flow_home()))
 
 
+def notify_channel(channel_id: str, text: str) -> list[str]:
+    """담당자 채널에 바로 보낸다. 예약 작업 안에서는 마지막 답만 채널에 가서, 자동 시작 알림이 끝날 때까지 늦어지기 때문이다."""
+    import subprocess
+
+    from harness.hermes_flow.install import find_hermes
+    try:
+        r = subprocess.run([*find_hermes(), "send", "-q", "-t", f"discord:{channel_id}", text],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [f"(채널에 시작 알림을 보내지 못했습니다: {e})"]
+    return [] if r.returncode == 0 else [f"(채널에 시작 알림을 보내지 못했습니다: {(r.stderr or r.stdout).strip()[:200]})"]
+
+
 def session_actor() -> str:
     """Hermes가 명령 환경에 넘겨 주면 지금 말한 사람의 ID를 쓴다(--by보다 우선, 서로 다르면 거절)."""
     return os.environ.get("HERMES_SESSION_ACTOR_ID") or os.environ.get("HERMES_SESSION_USER_ID") or ""
@@ -110,7 +123,10 @@ def run(args: argparse.Namespace, flow: Flow) -> list[str]:
     if args.cmd == "start":
         return flow.start(tuple(x.upper() for x in args.refs))
     if args.cmd == "auto-start":
-        return flow.auto_start(args.ref.upper())
+        lines = flow.auto_start(args.ref.upper())
+        if any("시작했습니다" in x for x in lines):
+            lines += notify_channel(flow.s.member.channel_id, "\n".join(lines))
+        return lines
     if args.cmd == "restart":
         return flow.restart(args.ref.upper(), args.by, session_actor())
     if args.cmd == "ready":

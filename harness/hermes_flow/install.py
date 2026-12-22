@@ -301,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         rc, out = inst.run(fix)
         if rc and not a.dry_run:
             print(f"[실패] {' '.join(fix)}: " + out.strip()[-300:])
+            failed.append(f"예약 작업 고치기({' '.join(fix[1:3])})")
     for job in planned:
         if job["name"] in listed:
             print(f"[그대로] 예약 작업 '{job['name']}'이 이미 있다")
