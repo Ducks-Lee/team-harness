@@ -37,6 +37,14 @@ def hermes_state_path() -> Path | None:
         return None
 
 
+def hermes_home_path() -> Path | None:
+    try:
+        from harness.hermes_flow import settings
+        return settings.hermes_home()
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def ask(text: str) -> bool:
     print(text)
     print()
@@ -71,7 +79,7 @@ def main(argv=None) -> int:
     elif args.cmd == "disable":
         rc, lines = app.disable(base, WindowsScheduler())
     elif args.cmd == "collect":
-        rc, lines = app.run_collect(base, hermes_state_path())
+        rc, lines = app.run_collect(base, hermes_state_path(), hermes_home=hermes_home_path())
     else:
         state, text = app.status(base)
         rc, lines = 0, [f"[{state}] {text}"]

@@ -170,3 +170,82 @@ def test_collect_matches_node_collect(tmp_path):
     node_m = json.loads((tmp_path / "node" / "kim" / "manifest-pc1.json").read_text(encoding="utf-8"))
     py_m = json.loads((tmp_path / "py" / "kim" / "manifest-pc1.json").read_text(encoding="utf-8"))
     assert node_m == py_m
+
+
+def _skill_home(tmp_path: Path, old: str, new: str) -> Path:
+    import hashlib
+    home = tmp_path / "hermes"
+    blobs = home / ".curator_backups" / "blobs"
+    blobs.mkdir(parents=True)
+    digests = []
+    for text in (old, new):
+        h = hashlib.sha256(text.encode()).hexdigest()
+        (blobs / h).write_text(text, encoding="utf-8", newline="")
+        digests.append(h)
+    path = str(home / "skills" / "tdd" / "SKILL.md")
+    row = {"id": "e1", "ts": "2026-12-21T08:34:36+00:00", "actor": "curator", "action": "patch", "skill": "tdd",
+           "before": [{"path": path, "sha256": digests[0]}], "after": [{"path": path, "sha256": digests[1]}]}
+    (home / "skills").mkdir()
+    (home / "skills" / ".curator_ledger.jsonl").write_text(json.dumps(row) + "\n{깨진 줄\n", encoding="utf-8")
+    return home
+
+
+def test_skill_changes_diff_ignores_line_endings_and_missing_blob():
+    blobs = {"a": "x\r\ny\r\n", "b": "x\ny\nz\n"}
+    entry = {"id": "1", "actor": "curator", "skill": "s", "before": [{"path": "C:\\h\\s\\SKILL.md", "sha256": "a"}],
+             "after": [{"path": "C:\\h\\s\\SKILL.md", "sha256": "b"}]}
+    out = d.skill_changes([entry], blobs.get, 0)["changes"][0]
+    assert out["file"] == "SKILL.md" and "+z" in out["diff"] and "-x" not in out["diff"]
+    gone = d.skill_changes([{**entry, "after": [{"path": "C:\\h\\s\\SKILL.md", "sha256": "없음"}]}], blobs.get, 0)
+    assert gone["changes"][0]["diff"] == ""
+
+
+def test_collect_uploads_redacted_skill_changes(tmp_path):
+    home = _skill_home(tmp_path, "규칙\n", "규칙\n새 규칙 token=ghp_" + "a" * 36 + "\n")
+    base, archive = tmp_path / "base", tmp_path / "share"
+    archive.mkdir()
+    app.save_config(base, {"enabled": True, "member": "kim", "repoPaths": [str(tmp_path / "none")],
+                           "archiveDir": str(archive), "claudeProjectsDir": str(tmp_path / "c"),
+                           "codexSessionsDir": str(tmp_path / "x")})
+    rc, _ = app.run_collect(base, None, hermes_home=home)
+    assert rc == 0
+    [path] = (archive / "kim").glob("hermes-skills-*.json")
+    text = path.read_text(encoding="utf-8")
+    change = json.loads(text)["changes"][0]
+    assert change["skill"] == "tdd" and "+새 규칙" in change["diff"] and "ghp_" not in text
+    assert json.loads((base / "collect-last.json").read_text(encoding="utf-8"))["skillChanges"] == 1
+
+
+def test_skill_changes_skips_user_and_malformed_rows_and_marks_deleted_files():
+    blobs = {"a": "x\n", "b": "x\ny"}
+    rows = [{"actor": "user", "skill": "s", "after": [{"path": "/h/s/A.md", "sha256": "a"}]},  # 사람이 직접 고침
+            {"actor": "agent", "skill": "s", "before": [None, "x"], "after": None},  # 모양이 틀림
+            "깨진 행",
+            {"actor": "agent", "skill": "s", "before": [{"path": "/h/s/OLD.md", "sha256": "a"}],
+             "after": [{"path": "/h/s/SKILL.md", "sha256": "b"}]}]
+    out = d.skill_changes(rows, blobs.get, 0)["changes"]
+    assert [(c["file"], c["kind"]) for c in out] == [("OLD.md", "삭제"), ("SKILL.md", "추가")]
+    assert "-x" in out[0]["diff"] and "\\ No newline at end of file" in out[1]["diff"]
+
+
+def test_skill_upload_redacts_names_and_stops_when_disabled_mid_run(tmp_path, monkeypatch):
+    home = _skill_home(tmp_path, "a\n", "b\n")
+    ledger = home / "skills" / ".curator_ledger.jsonl"
+    ledger.write_text(ledger.read_text(encoding="utf-8").replace("SKILL.md", "kim@example.com.md"), encoding="utf-8")
+    base, archive = tmp_path / "base", tmp_path / "share"
+    archive.mkdir()
+    cfg = {"enabled": True, "member": "kim", "repoPaths": [str(tmp_path / "none")], "archiveDir": str(archive),
+           "claudeProjectsDir": str(tmp_path / "c"), "codexSessionsDir": str(tmp_path / "x")}
+    assert app.write_skill_changes(cfg, home, 0, "pc") == 1
+    assert "kim@example.com" not in next((archive / "kim").glob("hermes-skills-*.json")).read_text(encoding="utf-8")
+    shutil.rmtree(archive / "kim")
+    app.save_config(base, cfg)
+    real = app.collect
+
+    def collect_then_disable(*a, **k):
+        app.save_config(base, {**cfg, "enabled": False})
+        return real(*a, **k)
+
+    monkeypatch.setattr(app, "collect", collect_then_disable)
+    assert app.run_collect(base, None, hermes_home=home)[0] == 0
+    assert not list(archive.glob("kim/hermes-skills-*.json"))

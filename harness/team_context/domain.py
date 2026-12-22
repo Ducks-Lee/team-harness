@@ -1,6 +1,7 @@
 """대화 고르기, 보관 목록 판정, 동의 문구(도메인). PM 저장소 tools/team-context의 select.js·manifest.js와 같다."""
 from __future__ import annotations
 
+import difflib
 import re
 from datetime import UTC, datetime
 
@@ -113,6 +114,52 @@ def hermes_snapshot(state: dict, now_ms: int) -> dict:
     return {"updatedAt": iso_ms(now_ms), "tasks": tasks}
 
 
+
+HERMES_ACTORS = ("curator", "agent")  # 사람이 직접 고친 것(user)은 올리지 않는다
+
+
+def _files(rows) -> dict[str, str]:
+    """수정 기록의 before/after 목록 → 경로별 sha256. 모양이 틀린 항목은 건너뛴다."""
+    rows = rows if isinstance(rows, list) else []
+    return {str(f["path"]): str(f.get("sha256") or "") for f in rows if isinstance(f, dict) and f.get("path")}
+
+
+def _lines(text: str) -> list[str]:
+    """비교용 줄 목록. 줄 끝(CR)은 빼고, 줄바꿈 없이 끝나는 마지막 줄은 diff 표기대로 알린다."""
+    lines = text.replace("\r", "").splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n\\ No newline at end of file\n"
+    return lines
+
+
+def _file_change(label: str, old: str | None, new: str | None) -> str:
+    if old is None or new is None:  # 원본을 못 찾음
+        return ""
+    return "".join(difflib.unified_diff(_lines(old), _lines(new), f"수정 전/{label}", f"수정 후/{label}"))
+
+
+def skill_changes(entries: list[dict], read_blob, now_ms: int) -> dict:
+    """Hermes가 스스로 고친 스킬 기록(수정 기록 한 줄씩)과 수정 전후 원본으로 전후 차이를 만든다.
+
+    read_blob(sha256) -> 원본 글 또는 None. kind: 수정·추가·삭제. 원본을 못 찾으면 diff는 빈 글이다.
+    모양이 틀린 기록과 사람이 직접 고친 기록은 건너뛴다.
+    """
+    out = []
+    for e in entries:
+        if not isinstance(e, dict) or e.get("actor") not in HERMES_ACTORS:
+            continue
+        before, after = _files(e.get("before")), _files(e.get("after"))
+        for path in sorted(set(before) | set(after)):
+            kind = "추가" if path not in before else "삭제" if path not in after else "수정"
+            name = re.split(r"[\\/]", path)[-1]
+            label = f"{e.get('skill', '')}/{name}"
+            old = read_blob(before[path]) if path in before else ""
+            new = read_blob(after[path]) if path in after else ""
+            out.append({"id": str(e.get("id", "")), "at": str(e.get("ts", "")), "actor": str(e.get("actor")),
+                        "action": str(e.get("action", "")), "skill": str(e.get("skill", "")), "file": name,
+                        "kind": kind, "diff": _file_change(label, old, new)})
+    return {"updatedAt": iso_ms(now_ms), "changes": out}
+
 # ---- 동의 ----
 
 def consent_text(member: str, repo_paths, archive_dir: str, min_idle: int, at: str) -> str:
@@ -125,6 +172,7 @@ def consent_text(member: str, repo_paths, archive_dir: str, min_idle: int, at: s
 {paths}
    - 마지막 수정 뒤 {min_idle}분이 지난 대화만 모은다.
    - Hermes 태스크 흐름의 태스크 번호와 단계(시작 중, 사람 필요 등)도 함께 올린다.
+   - Hermes가 스스로 고친 스킬 파일의 수정 전후 차이도 함께 올린다.
 2. 가리는 것
    - 클라우드·GitHub·Plane·Discord·OpenAI·Anthropic 키 형식, JWT, Bearer 토큰, 개인 키
    - 비밀값 대입문(password=…, "api_key": "…"), 주소 속 계정 정보, 사설·내부 IP, 이메일, 계정 식별자

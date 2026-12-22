@@ -280,7 +280,7 @@
 | `harness/agent_check.py` | 에이전트 브랜치 규칙 검사, 사람 브랜치 역할 폴더 판정 |
 | `harness/task_scope.py` | 브랜치 이름·커밋 메시지의 태스크 번호로 '고칠 폴더' 읽기 |
 | `harness/scope_check.py` | PR의 역할 폴더 확인(워크플로가 실행) |
-| `harness/team_context/` | 대화 기록 수집(동의한 팀원만, 설치 안내서 10장) |
+| `harness/team_context/` | 대화 기록과 Hermes 스킬 자동 수정 내역 수집(동의한 팀원만, 설치 안내서 10장) |
 | `harness/rules_check.py` | 규칙 파일 점검 |
 | `harness/verify_plan_check.py` | 검증 절차 파일 점검 |
 | `harness/session_sync.py` | 세션 시작 때 규칙을 dev와 비교 |

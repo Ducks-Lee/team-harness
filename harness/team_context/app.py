@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import socket
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from harness.team_context import domain as d
 from harness.team_context import files
-from harness.team_context.redact import redact_jsonl
+from harness.team_context.redact import redact_jsonl, redact_string
 
 DEFAULT_AT = "18:00"
 DEFAULT_IDLE = 120
@@ -93,7 +94,42 @@ def write_hermes_snapshot(cfg: dict, state_path: Path, now_ms: int, host: str, f
     return True
 
 
-def run_collect(base: Path, hermes_state: Path | None, fs=files, now_ms: int | None = None) -> tuple[int, list[str]]:
+def read_skill_ledger(hermes_home: Path, fs=files) -> list[dict]:
+    """Hermes 스킬 수정 기록(<Hermes 폴더>/skills/.curator_ledger.jsonl). 깨진 줄은 건너뛴다."""
+    path = hermes_home / "skills" / ".curator_ledger.jsonl"
+    if not path.is_file():
+        return []
+    out = []
+    for line in fs.read_text(path).splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def write_skill_changes(cfg: dict, hermes_home: Path, now_ms: int, host: str, fs=files) -> int:
+    """Hermes가 스스로 고친 스킬의 전후 차이를 비밀값을 가려 보관 폴더에 쓴다. 쓴 변경 수를 돌려준다."""
+    entries = read_skill_ledger(hermes_home, fs)
+    if not entries:
+        return 0
+    blobs = hermes_home / ".curator_backups" / "blobs"
+
+    def read_blob(digest):
+        p = blobs / str(digest)
+        return fs.read_text(p) if digest and re.fullmatch(r"[0-9a-f]{64}", str(digest)) and p.is_file() else None
+
+    data = d.skill_changes(entries, read_blob, now_ms)
+    data["changes"] = [{k: redact_string(v) for k, v in c.items()} for c in data["changes"]]
+    target = Path(cfg["archiveDir"]) / d.safe_name(cfg["member"]) / f"hermes-skills-{d.safe_name(host)}.json"
+    fs.write_json(target, data)
+    return len(data["changes"])
+
+
+def run_collect(base: Path, hermes_state: Path | None, fs=files, now_ms: int | None = None,
+                hermes_home: Path | None = None) -> tuple[int, list[str]]:
     """예약 작업이 부르는 모으기. 꺼져 있으면 아무것도 하지 않는다."""
     cfg = load_config(base)
     if not cfg.get("enabled"):
@@ -109,7 +145,10 @@ def run_collect(base: Path, hermes_state: Path | None, fs=files, now_ms: int | N
         host = hostname()
         result = collect(cfg, fs, now_ms, host, keep_going=lambda: bool(load_config(base).get("enabled")))
         snap = write_hermes_snapshot(cfg, hermes_state, now_ms, host, fs) if hermes_state else False
-        fs.write_json(base / "collect-last.json", {"at": d.iso_ms(now_ms), "result": result, "hermes": snap})
+        still_on = bool(load_config(base).get("enabled"))  # 모으는 도중에 껐으면 올리지 않는다
+        skills = write_skill_changes(cfg, hermes_home, now_ms, host, fs) if hermes_home and still_on else 0
+        fs.write_json(base / "collect-last.json", {"at": d.iso_ms(now_ms), "result": result, "hermes": snap,
+                                                    "skillChanges": skills})
     finally:
         release()
     return 0, [(f"새 대화 {result['new']}개, 갱신 {result['updated']}개, 그대로 {result['skipped']}개, "
