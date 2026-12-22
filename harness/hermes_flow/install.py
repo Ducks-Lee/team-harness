@@ -66,8 +66,20 @@ def plan_env(env_text: str, member: cfg.Member, planner_id: str) -> str:
     return "\n".join(out) + "\n"
 
 
+# 코딩 에이전트를 비대화 모드로 부르는 명령. 허락해 줄 사람이 없으므로 필요한 것만 미리 허용하고 push는 막는다.
+CLAUDE_CMD = ('claude -p --permission-mode acceptEdits '
+              '--allowedTools "Bash(python:*)" "Bash(python3:*)" "Bash(pytest:*)" "Bash(uv run:*)" '
+              '"Bash(git status:*)" "Bash(git diff:*)" "Bash(git log:*)" "Bash(git show:*)" '
+              '"Bash(git add:*)" "Bash(git commit:*)" '
+              '--disallowedTools "Bash(git push:*)" "Bash(rm -rf:*)" -- "<지시>"')
+# 작업 폴더의 git 기록은 원래 저장소의 .git에 있어서 커밋하려면 그 폴더도 쓰기 허용이 필요하다.
+CODEX_CMD = ('codex exec -C <작업 폴더> --sandbox workspace-write '
+             '--add-dir <작업 폴더에서 git rev-parse --git-common-dir 결과> "<지시>"')
+
+
 def plan_soul(template: str, member: cfg.Member, harness_home: Path, base_branch: str = "dev") -> str:
     coder = "Claude Code" if member.coder == "claude" else "Codex"
+    template = template.replace("{CODER_CMD}", CLAUDE_CMD if member.coder == "claude" else CODEX_CMD)
     return (template.replace("{NAME}", member.name).replace("{LOGIN}", member.login).replace("{BASE}", base_branch)
             .replace("{DISCORD_ID}", member.discord_id)
             .replace("{HARNESS}", harness_home.as_posix()).replace("{CODER}", coder))

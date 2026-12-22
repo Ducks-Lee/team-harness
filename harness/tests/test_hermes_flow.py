@@ -945,3 +945,14 @@ def test_old_style_auto_start_still_sends_channel_notice(monkeypatch):
     lines = cli.run(cli.parser().parse_args(["auto-start", "T-1"]), flow)
     assert "시작했습니다" in lines[0] and sent and sent[0][0] == "10"
 
+
+
+def test_soul_gives_coding_agent_command_that_allows_tests_and_blocks_push():
+    tpl = install.SOUL_TEMPLATE.read_text(encoding="utf-8")
+    me = Member("me-login", "나", "1", "10", "me")
+    claude = install.plan_soul(tpl, me, Path("C:/h"))
+    assert "--permission-mode acceptEdits" in claude and '"Bash(python:*)"' in claude
+    assert '--disallowedTools "Bash(git push:*)"' in claude and "{CODER_CMD}" not in claude
+    assert "dangerously" not in claude
+    codex = install.plan_soul(tpl, Member("me-login", "나", "1", "10", "me", coder="codex"), Path("C:/h"))
+    assert "codex exec -C" in codex and "--sandbox workspace-write" in codex and "dangerously" not in codex
