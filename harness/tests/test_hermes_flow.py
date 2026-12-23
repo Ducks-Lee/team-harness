@@ -974,6 +974,7 @@ def test_coding_agent_is_called_only_through_harness_command_with_fixed_permissi
     assert "--add-dir" in coder.codex_args(tmp_path, "g") and "uv run --no-project" in coder.with_rules("x")
     codex = coder.codex_args(tmp_path, "g", uv_cache="c")
     assert codex[-4:] == ["--add-dir", "g", "--add-dir", "c"] and coder.codex_env()["UV_OFFLINE"] == "1"
+    assert "no:cacheprovider" in coder.codex_env()["PYTEST_ADDOPTS"]
     review = coder.claude_args(review=True)
     assert "acceptEdits" not in review and "Edit" in review[review.index("--disallowedTools"):]
     assert review[review.index("--tools") + 1] == "Read,Glob,Grep,Bash"
@@ -1033,6 +1034,7 @@ def test_watch_domain_picks_others_changes_only():
     assert [e.what for e in w.task_events(prev, cur, comments, "u-me", me, names, states, "u")] == ["새 댓글"]
     assert len(w.task_events(prev, cur, comments, "u-me", me, names, states, "u", include_self=True)) == 3
     assert "새로 보임(지금 상태: In Progress)" in w.task_events(None, cur, comments, "u-you", me, names, states, "u")[0].what
+    assert w.task_events(None, cur, comments, "u-me", me, names, states, "u") == []  # 내가 다시 열거나 내 Hermes가 시작
     assert len(w.plain_text("가" * 400)) == w.TEXT_LIMIT + 1
 
 

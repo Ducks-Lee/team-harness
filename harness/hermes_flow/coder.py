@@ -93,8 +93,9 @@ def codex_args(workdir: Path, git_dir: str, review: bool = False, uv_cache: str 
 
 
 def codex_env() -> dict[str, str]:
-    """Codex 샌드박스는 인터넷을 막으므로 uv가 설치 때 받아 둔 캐시만 쓰게 한다."""
-    return {**os.environ, "UV_OFFLINE": "1"}
+    """Codex 샌드박스는 인터넷을 막으므로 uv가 설치 때 받아 둔 캐시만 쓰게 한다.
+    샌드박스가 만든 캐시 폴더는 일반 사용자가 지울 수 없어 작업 폴더 정리가 막히므로 pytest·Python 캐시를 끈다."""
+    return {**os.environ, "UV_OFFLINE": "1", "PYTEST_ADDOPTS": "-p no:cacheprovider", "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:

@@ -59,8 +59,11 @@ def new_comments(seen: list[str], comments: list[dict]) -> list[dict]:
 def task_events(prev: dict | None, cur: dict, comments: list[dict] | None, state_actor: str, me: set[str],
                 names: dict[str, str], state_names: dict[str, str], url: str, include_self: bool = False
                 ) -> list[Event]:
-    """태스크 하나의 사건. prev가 없으면 새로 담당하게 된 태스크로 알린다(첫 확인은 호출하는 쪽이 건너뛴다)."""
+    """태스크 하나의 사건. prev가 없으면 새로 담당하게 된 태스크로 알린다(첫 확인은 호출하는 쪽이 건너뛴다).
+    마지막으로 상태를 바꾼 사람이 나면(내가 다시 열었거나 내 Hermes가 시작함) 알리지 않는다."""
     if prev is None:
+        if is_self(state_actor, me, include_self):
+            return []
         return [Event("Plane", cur["ref"], cur["name"], f"담당 태스크로 새로 보임(지금 상태: {state_names.get(cur['state'], '?')})",
                       "", url)]
     out = []

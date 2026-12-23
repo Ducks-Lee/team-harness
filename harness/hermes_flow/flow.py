@@ -437,7 +437,7 @@ class Flow:
                     "comments": (prev or {}).get("comments", [])}
             if prev is None or prev.get("updated") != cur["updated"]:
                 comments = self.plane.comments(cur["id"])
-                actor = self.plane.state_actor(cur["id"]) if prev and prev.get("state") != cur["state"] else ""
+                actor = self.plane.state_actor(cur["id"]) if not prev or prev.get("state") != cur["state"] else ""
                 if not first:
                     events += w.task_events(prev, cur, comments, actor, me, names, state_names,
                                             self.plane.item_url(cur["ref"]), include_self)
