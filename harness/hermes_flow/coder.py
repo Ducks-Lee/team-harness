@@ -8,6 +8,7 @@ Hermes가 옵션을 스스로 지어 붙이지 않게, 실행 허락 옵션은 �
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,6 +26,7 @@ REVIEW_TOOLS = "Read,Glob,Grep,Bash"
 REVIEW_ALLOWED = ("Read", "Glob", "Grep", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
                   "Bash(git status:*)")
 REVIEW_DENIED = ("Edit", "Write", "NotebookEdit", "Bash(git diff --output:*)", *CLAUDE_DENIED)
+COMMIT_LINE = re.compile(r"^\s*커밋 메시지:\s*(.+?)\s*$", re.MULTILINE)
 OUTPUT_TAIL = 6000
 STDERR_TAIL = 800
 
@@ -38,15 +40,23 @@ def with_review_rules(prompt: str) -> str:
             "- 마지막 답에 지적을 번호 목록으로 적는다. 지적이 없으면 \"지적 없음\"이라고 적는다.\n")
 
 
-def with_rules(prompt: str) -> str:
-    """에이전트에게 늘 붙이는 규칙: 테스트 실행 명령과 push 금지."""
+CODEX_COMMIT_RULES = (
+    "- Codex 샌드박스는 .git 폴더에 쓸 수 없다. git add, commit, revert, reset처럼 git 기록을 바꾸는 명령은 쓰지 않는다. "
+    "커밋하라는 지시가 있으면 파일만 고치고, 마지막 답의 마지막 줄에 `커밋 메시지: <메시지>`를 적는다. "
+    "하네스가 끝난 뒤 바뀐 파일을 그 메시지로 커밋한다. 한 번 실행에 커밋은 하나다.\n"
+    "- 커밋을 되돌리라는 지시가 있으면 `git show <커밋>`으로 바뀐 내용을 읽고 파일을 그 전 내용으로 고친다.\n")
+
+
+def with_rules(prompt: str, coder: str = "claude") -> str:
+    """에이전트에게 늘 붙이는 규칙: 테스트 실행 명령과 push 금지. Codex는 커밋을 하네스가 대신 한다."""
+    extra = CODEX_COMMIT_RULES if coder == "codex" else ""
     return (f"{prompt.rstrip()}\n\n[실행 규칙]\n"
             f"- 테스트는 `{TEST_COMMAND} <테스트 파일>`로 돌린다. 테스트에 다른 패키지가 필요하면 "
             "`--with <패키지>`를 더 붙인다. 다른 Python을 찾지 않는다.\n"
             "- git push, PR 생성, 커밋 고쳐 쓰기(--amend), 작업 폴더 밖 파일 수정은 하지 않는다.\n"
             "- 명령은 하나씩 실행한다. `;`, `&&`, `|`로 이어 붙이면 하나만 허락되지 않아도 전체가 막힌다.\n"
             "- 허락되지 않은 명령이 막혀도 돌아가는 명령을 찾지 않는다. 그 명령 없이 할 일을 끝낼 수 있으면 "
-            "그대로 계속하고 마지막 답에 막힌 명령을 적는다. 그 명령 없이는 할 일을 끝낼 수 없을 때만 멈춘다.\n")
+            "그대로 계속하고 마지막 답에 막힌 명령을 적는다. 그 명령 없이는 할 일을 끝낼 수 없을 때만 멈춘다.\n" + extra)
 
 
 def _exe(name: str) -> str:
@@ -104,7 +114,7 @@ def _combine(stdout: str, stderr: str) -> str:
 
 def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = False) -> tuple[int, str]:
     """에이전트를 돌리고 (종료 코드, 출력 끝부분)을 돌려준다. 지시는 표준 입력으로 넘긴다."""
-    text = with_review_rules(prompt) if review else with_rules(prompt)
+    text = with_review_rules(prompt) if review else with_rules(prompt, coder)
     if coder == "claude":
         args = claude_args(review)
     elif review:
@@ -129,4 +139,29 @@ def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = Fal
         except subprocess.TimeoutExpired:
             pass
         return 124, f"코딩 에이전트가 {timeout}초 안에 끝나지 않아 멈췄습니다"
-    return proc.returncode, _combine(stdout, stderr)
+    out = _combine(stdout, stderr)
+    if coder == "codex" and not review and proc.returncode == 0:
+        note = commit_for_codex(workdir, stdout)
+        out = f"{out}\n{note}" if note else out
+    return proc.returncode, out
+
+
+def _git(workdir: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=workdir, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=False)
+
+
+def commit_for_codex(workdir: Path, answer: str) -> str:
+    """Codex가 고친 파일을 마지막 답의 `커밋 메시지:` 줄로 커밋한다(.git 무시 목록을 따른다)."""
+    if not _git(workdir, "status", "--porcelain").stdout.strip():
+        return ""
+    found = COMMIT_LINE.findall(answer)
+    if not found:
+        return "[하네스] 바뀐 파일이 있지만 마지막 답에 `커밋 메시지:` 줄이 없어 커밋하지 않았습니다"
+    message = found[-1].strip("`")
+    added = _git(workdir, "add", "-A")
+    done = _git(workdir, "commit", "-m", message) if added.returncode == 0 else added
+    if done.returncode != 0:
+        return f"[하네스] Codex 대신 커밋하지 못했습니다: {(done.stderr or done.stdout).strip()[-400:]}"
+    sha = _git(workdir, "rev-parse", "--short", "HEAD").stdout.strip()
+    return f"[하네스] Codex 대신 커밋했습니다: {sha} {message}"

@@ -991,3 +991,23 @@ def test_coding_agent_is_called_only_through_harness_command_with_fixed_permissi
     store.data["running"]["T-1"]["phase"] = "review"
     assert "코딩 단계가 아니라서" in cli.run(cli.parser().parse_args(["code", "T-1", "--prompt-file", str(f)]), flow)[0]
     assert "처리 중인 태스크가 아닙니다" in cli.run(cli.parser().parse_args(["code", "T-9", "--prompt-file", str(f)]), flow)[0]
+
+
+def test_harness_commits_for_codex_with_message_from_last_answer(tmp_path):
+    """Codex 샌드박스는 .git에 쓸 수 없어 하네스가 마지막 답의 커밋 메시지로 대신 커밋한다."""
+    import subprocess
+
+    from harness.hermes_flow import coder
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    git("init", "-q")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+    git("config", "user.name", "t")
+    git("config", "user.email", "t@t")
+    assert coder.commit_for_codex(tmp_path, "바뀐 것 없음") == ""
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    assert "커밋 메시지:` 줄이 없어" in coder.commit_for_codex(tmp_path, "다 했습니다")
+    assert "대신 커밋했습니다" in coder.commit_for_codex(tmp_path, "다 했습니다\n커밋 메시지: `[Test] a 추가 (T-1)`")
+    assert git("log", "-1", "--format=%s").strip() == "[Test] a 추가 (T-1)"
+    assert "git add, commit, revert" in coder.with_rules("x", "codex")
+    assert "git add, commit, revert" not in coder.with_rules("x")
