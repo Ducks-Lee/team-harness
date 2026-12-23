@@ -968,6 +968,8 @@ def test_coding_agent_is_called_only_through_harness_command_with_fixed_permissi
     assert Path(args[0]).stem.lower() == "claude" and args[1:4] == ["-p", "--permission-mode", "acceptEdits"] and "Bash(uv run:*)" in args
     assert "Bash(git push:*)" in args[args.index("--disallowedTools"):] and not any("dangerously" in a for a in args)
     assert "--add-dir" in coder.codex_args(tmp_path, "g") and "uv run --no-project" in coder.with_rules("x")
+    codex = coder.codex_args(tmp_path, "g", uv_cache="c")
+    assert codex[-4:] == ["--add-dir", "g", "--add-dir", "c"] and coder.codex_env()["UV_OFFLINE"] == "1"
     review = coder.claude_args(review=True)
     assert "acceptEdits" not in review and "Edit" in review[review.index("--disallowedTools"):]
     assert review[review.index("--tools") + 1] == "Read,Glob,Grep,Bash"

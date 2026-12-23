@@ -62,11 +62,29 @@ def claude_args(review: bool = False) -> list[str]:
             "--disallowedTools", *CLAUDE_DENIED]
 
 
-def codex_args(workdir: Path, git_dir: str, review: bool = False) -> list[str]:
+def _uv_cache_dir() -> str:
+    """uv가 잠금 파일을 쓰는 캐시 폴더. Codex 샌드박스는 작업 폴더 밖 쓰기를 막으므로 따로 열어 준다."""
+    try:
+        r = subprocess.run([_exe("uv"), "cache", "dir"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def codex_args(workdir: Path, git_dir: str, review: bool = False, uv_cache: str = "") -> list[str]:
     if review:
         return [_exe("codex"), "exec", "-C", str(workdir), "--sandbox", "read-only"]
     args = [_exe("codex"), "exec", "-C", str(workdir), "--sandbox", "workspace-write"]
-    return [*args, "--add-dir", git_dir] if git_dir else args
+    for extra in (git_dir, uv_cache):
+        if extra:
+            args += ["--add-dir", extra]
+    return args
+
+
+def codex_env() -> dict[str, str]:
+    """Codex 샌드박스는 인터넷을 막으므로 uv가 설치 때 받아 둔 캐시만 쓰게 한다."""
+    return {**os.environ, "UV_OFFLINE": "1"}
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -95,10 +113,11 @@ def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = Fal
         git_dir = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=workdir,
                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  check=False).stdout.strip()
-        args = [*codex_args(workdir, git_dir), "-"]
+        args = [*codex_args(workdir, git_dir, uv_cache=_uv_cache_dir()), "-"]
+    env = codex_env() if coder == "codex" else None
     try:
         proc = subprocess.Popen(args, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env)
     except OSError as e:
         return 127, f"코딩 에이전트를 실행하지 못했습니다: {e}"
     try:

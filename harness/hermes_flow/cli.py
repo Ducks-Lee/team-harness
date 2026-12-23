@@ -175,7 +175,7 @@ def refresh_soul() -> list[str]:
     body = install.plan_soul(install.SOUL_TEMPLATE.read_text(encoding="utf-8"), s.member, ROOT, s.team.base_branch)
     if target.is_file() and target.read_text(encoding="utf-8") == body:
         return []
-    target.write_text(body, encoding="utf-8")
+    target.write_text(body, encoding="utf-8", newline="\n")
     return ["지시문(SOUL.md)을 새로 받은 하네스에 맞췄습니다. 진행 중인 스레드는 봇을 멘션해 /new를 보낸 뒤 이어 가 주세요"]
 
 
