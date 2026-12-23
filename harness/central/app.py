@@ -292,8 +292,11 @@ class Central:
         return out
 
 
-def pull_harness(g, branch: str = "main") -> list[str]:
-    """하네스 저장소를 fast-forward로만 받는다. 중앙 Hermes와 팀원 PC Hermes가 같이 쓴다."""
+def pull_harness(g, branch: str = "main", source: str = "", setup_handled: bool = False, may_merge=None) -> list[str]:
+    """하네스 저장소를 fast-forward로만 받는다. 중앙 Hermes와 팀원 PC Hermes가 같이 쓴다.
+
+    source: 받을 원격 브랜치(비우면 branch). setup_handled: 설정 틀이 바뀌어도 설치를 다시 하라고 안내하지 않는다
+    (부르는 쪽이 설치를 다시 적용한다). may_merge: 받아 온 뒤 병합 직전에 한 번 더 묻는 함수(False면 받지 않는다)."""
     current = g.branch()
     if current != branch:
         where = current or "브랜치 없음"
@@ -302,16 +305,19 @@ def pull_harness(g, branch: str = "main") -> list[str]:
     if dirty:
         return d.harness_pull_lines(d.Pull(dirty=dirty))
     old = g.head()
-    target = g.fetch(branch)
+    target = g.fetch(source or branch)
     if old == target:
         return []
     if not g.is_ancestor(old, target):
         return d.harness_pull_lines(d.Pull(behind=True))
+    if may_merge and not may_merge():
+        return []
     old_version = (g.show(old, "VERSION") or "?").strip()
     changed = g.changed_files(old, target)
     g.ff_merge(target)
     new_version = (g.show(target, "VERSION") or "?").strip()
-    return d.harness_pull_lines(d.Pull([], True, True, old_version, new_version, target, changed))
+    return d.harness_pull_lines(d.Pull([], True, True, old_version, new_version, target, changed),
+                                [] if setup_handled else None)
 
 
 def _mark(unit: dict, seen: dict, skill_ids: set) -> None:

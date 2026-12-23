@@ -74,6 +74,7 @@
    - 작업할 폴더에서 아래를 실행한다. GitHub 로그인 창이 뜨면 로그인한다.
    - `git clone https://github.com/encore-ai-campus/MLO01-FINAL-5TEAM.git`
    - `git clone https://github.com/Ducks-Lee/team-harness.git team-harness`
+   - 이어서 `git -C team-harness reset --hard origin/stable`을 실행한다. main에는 아직 시험을 통과하지 않은 커밋이 있을 수 있어, 시험을 통과한 판(stable)에서 시작한다. Hermes가 이후 15분마다 stable을 받는다.
 2. **팀 저장소는 dev 브랜치로**
    - `cd MLO01-FINAL-5TEAM`
    - `git switch dev`
@@ -228,7 +229,7 @@ Hermes가 할 일 후보를 알리고, 태스크를 시작하고, 승인 뒤 pus
    - 내 GitHub 로그인은 GitHub CLI로 알아낸다. 다르면 `--me <로그인>`을 붙인다.
 4. **설치**
    - 같은 명령에서 `--dry-run`을 빼고 실행한다. 기존 파일은 고치기 전에 같은 폴더에 `.bak-<시각>` 이름으로 남는다.
-   - 하는 일: Hermes `.env`의 Discord 허용값과 명령 대기 상한(60분), Hermes 설정(기본 명령 대기 30분, 버튼 30분, 한국어 안내, 도구 실행 표시 끔), 상시 지시 파일(`SOUL.md`), Plane 연결, 예약 작업 여섯 개(아침 9시 후보 알림, 10분마다 PR 병합 확인, 5분마다 생존 신호, 아침 8시 30분 하네스 받기, 30분마다 자동 시작 확인, 5분마다 담당 태스크와 PR 변동 알림. 자동 시작한 태스크는 담당자 채널의 새 스레드에서 진행한다).
+   - 하는 일: Hermes `.env`의 Discord 허용값과 명령 대기 상한(60분), Hermes 설정(기본 명령 대기 30분, 버튼 30분, 한국어 안내, 도구 실행 표시 끔), 상시 지시 파일(`SOUL.md`), Plane 연결, 예약 작업 여섯 개(아침 9시 후보 알림, 10분마다 PR 병합 확인, 5분마다 생존 신호, 15분마다 하네스 받기, 30분마다 자동 시작 확인, 5분마다 담당 태스크와 PR 변동 알림. 자동 시작한 태스크는 담당자 채널의 새 스레드에서 진행한다).
    - Plane 연결과 예약 작업이 실제로 등록됐는지 확인하고, 하나라도 빠지면 `[실패]`와 함께 종료 코드 1로 끝난다. 원인을 고쳐 다시 실행하면 이미 된 것은 건너뛴다.
    - 내 GitHub 계정이 하네스 `harness/roles.json`에 없으면 설치하지 않는다. PM에게 역할을 넣어 달라고 한다.
    - 팀 저장소 폴더의 git 설정 `harness.baseBranch`를 팀 설정 파일의 기준 브랜치로 맞춘다. Hermes는 이 브랜치에서 작업 브랜치를 만들고, push 직전 검사는 dev, doc, infra 가운데 가장 가까운 브랜치가 여럿일 때 이 브랜치를 먼저 고른다.

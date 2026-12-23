@@ -44,6 +44,7 @@ class Running:
 
 # 동시 처리 상한에 세는 단계. PR 병합 대기와 사람 필요는 PC 칸은 비우되, 폴더는 병합·정리 전까지 계속 차지한다.
 ACTIVE_PHASES = ("starting", "coding", "review")
+BUSY_PHASES = ("starting", "coding")  # 하네스를 받지 않는 단계: 한 단계 안에서 규칙이 바뀌지 않게 한다
 
 
 @dataclass(frozen=True)
@@ -518,3 +519,20 @@ def auto_thread_fallback(ref: str) -> str:
     return (f"Hermes가 이 스레드에서 저절로 이어 가지 못했습니다. 이 스레드에서 봇을 멘션하고 "
             f"`{ref} 진행`이라고 보내 주세요.")
 
+
+
+def pull_blocked_by(running: dict) -> list[str]:
+    """하네스 받기를 미룰 태스크: 시작하거나 코딩하는 중인 것. 사람 확인·병합을 기다리는 태스크는 막지 않는다."""
+    return sorted(ref for ref, r in running.items() if (r or {}).get("phase", "coding") in BUSY_PHASES)
+
+
+def reinstall_lines(rc: int, output: str) -> list[str]:
+    """받은 뒤 다시 돌린 설치의 결과를 채널에 보낼 줄로 줄인다."""
+    lines = output.splitlines()
+    if rc != 0:
+        failed = [x for x in lines if x.startswith("[실패]")] or lines[-3:]
+        return ["Hermes 설정을 새 판에 맞추지 못했습니다. 설치 스크립트(harness/hermes_flow/install.py)를 직접 다시 실행해 주세요", *failed[:5]]
+    out = ["Hermes 설정(예약 작업, 스크립트, 지시문)을 새 판에 맞췄습니다"]
+    if any(x.startswith("[썼다]") and x.rstrip().endswith(".env") for x in lines):
+        out.append("Hermes를 다시 켜야 적용되는 설정이 바뀌었습니다. 진행 중인 태스크가 없을 때 hermes gateway restart를 실행해 주세요")
+    return out

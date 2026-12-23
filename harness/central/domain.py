@@ -449,7 +449,12 @@ class Pull:
     changed: list[str] = field(default_factory=list)
 
 
-def harness_pull_lines(p: Pull) -> list[str]:
+def needs_reinstall(changed: list[str]) -> bool:
+    return any(f in REINSTALL_PATHS for f in changed)
+
+
+def harness_pull_lines(p: Pull, reinstalled: list[str] | None = None) -> list[str]:
+    """reinstalled: 설치를 다시 적용하는 쪽이 따로 있으면 그 결과 줄(빈 목록 가능). None이면 다시 실행하라고 안내한다."""
     if p.dirty:
         return ["하네스 저장소에 커밋하지 않은 변경이 있어 받지 않았습니다: " + ", ".join(p.dirty[:10])]
     if not p.behind:
@@ -460,7 +465,9 @@ def harness_pull_lines(p: Pull) -> list[str]:
     settings = [f for f in p.changed if f.startswith(HARNESS_SETTING_PATHS)]
     if settings:
         lines.append("바뀐 설정 파일: " + ", ".join(settings[:15]))
-    if any(f in REINSTALL_PATHS for f in p.changed):
+    if reinstalled is not None:
+        lines += reinstalled
+    elif needs_reinstall(p.changed):
         lines.append("Hermes 설정 틀이 바뀌었습니다. 하네스 설치 스크립트(harness/hermes_flow/install.py)를 다시 실행해 주세요")
     return lines
 

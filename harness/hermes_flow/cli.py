@@ -12,7 +12,7 @@
   python <하네스>/harness/hermes_flow/cli.py auto-pick               자동 시작할 태스크 번호(없으면 빈 출력)
   python <하네스>/harness/hermes_flow/cli.py heartbeat               생존 신호
   python <하네스>/harness/hermes_flow/cli.py watch                   담당 태스크·PR 변동을 요약과 의견으로(없으면 빈 출력)
-  python <하네스>/harness/hermes_flow/cli.py pull-harness            하네스 저장소 받기(main, fast-forward만)
+  python <하네스>/harness/hermes_flow/cli.py pull-harness            하네스 받기(시험을 통과한 stable을 main에 fast-forward, 코딩 중이면 미룸)
   python <하네스>/harness/hermes_flow/cli.py reserve cluster --hours 0.5 --purpose "부하 시험" [--task <태스크>]
   python <하네스>/harness/hermes_flow/cli.py release cluster
   python <하네스>/harness/hermes_flow/cli.py status [<태스크>]        팀 진행 상황(태스크를 주면 그 태스크 단계)
@@ -21,7 +21,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from harness.hermes_flow import domain as d
 from harness.hermes_flow import settings as cfg
 from harness.hermes_flow.flow import Flow
 
@@ -86,7 +89,6 @@ def auto_run(flow: Flow, discord=None, wake=None) -> list[str]:
 
     출력은 예약 작업이 담당자 채널에 그대로 보낸다. 비면 아무것도 보내지 않는다."""
     from harness.hermes_flow import autothread
-    from harness.hermes_flow import domain as d
     from harness.hermes_flow.install import find_hermes
     picked = flow.auto_pick()
     if not picked:
@@ -182,12 +184,67 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+PULL_SOURCE = "stable"  # 하네스 저장소의 GitHub Actions가 시험을 통과한 main 커밋만 옮겨 두는 브랜치
+
+
 def pull_own_harness() -> list[str]:
-    """이 PC의 하네스 저장소(이 파일이 든 저장소)를 main에서 fast-forward로만 받고, 지시문(SOUL.md)을 새 틀로 다시 쓴다."""
+    """이 PC의 하네스 저장소(이 파일이 든 저장소)에 stable을 fast-forward로만 받는다.
+
+    시작하거나 코딩하는 태스크가 있으면 다음 차례로 미룬다. 설정 틀이 바뀌었으면 설치를 다시 적용하고,
+    지시문(SOUL.md)을 새 틀로 다시 쓴다."""
     from harness.central.app import pull_harness
     from harness.central.infra import Git
-    lines = pull_harness(Git(ROOT), "main")
-    return lines + refresh_soul()
+    from harness.hermes_flow.settings import flow_home
+    from harness.hermes_flow.store import Store
+
+    def free() -> bool:
+        return not d.pull_blocked_by(Store(flow_home()).read().get("running") or {})
+
+    if not free():
+        return []
+    g = Git(ROOT)
+    lines = pull_harness(g, "main", PULL_SOURCE, setup_handled=True, may_merge=free)  # 받아 오는 사이 시작된 태스크도 본다
+    return lines + apply_setup(g, flow_home() / "harness_setup.json") + refresh_soul()
+
+
+def apply_setup(g, record: Path) -> list[str]:
+    """설치를 마지막으로 맞춘 하네스 커밋을 기록해 두고, 그 뒤 설치 틀이 바뀌었으면 설치를 다시 적용한다.
+
+    기록이 없으면(예전 방식으로 받은 PC) 한 번 적용한다. 실패하면 기록을 바꾸지 않아 다음 차례에 다시 한다."""
+    head = g.head()
+    try:
+        done = json.loads(record.read_text(encoding="utf-8")).get("commit", "")
+    except (OSError, ValueError):
+        done = ""
+    if done == head:
+        return []
+    from harness.central.domain import needs_reinstall
+    if done and g.is_ancestor(done, head) and not needs_reinstall(g.changed_files(done, head)):
+        lines = []
+    else:
+        ok, lines = reinstall_installed()
+        if not ok:
+            return lines
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"commit": head}) + "\n", encoding="utf-8")
+    return lines
+
+
+def reinstall_installed() -> tuple[bool, list[str]]:
+    """받은 새 코드로 설치 스크립트를 다시 돌린다(새 프로세스라 새 코드를 읽는다). 설치는 여러 번 돌려도 결과가 같다."""
+    from harness.hermes_flow.settings import flow_home
+    path = flow_home() / "settings.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        args = ["--team", raw["team_file"], "--team-repo", raw["team_repo"], "--me", raw["me"]]
+        if raw.get("worktree_root"):
+            args += ["--worktree-root", raw["worktree_root"]]
+    except (OSError, ValueError, KeyError) as e:
+        return False, d.reinstall_lines(1, f"[실패] 설치 기록({path})을 읽지 못했다: {e}")
+    proc = subprocess.run([sys.executable, str(ROOT / "harness" / "hermes_flow" / "install.py"), *args],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    return proc.returncode == 0, d.reinstall_lines(proc.returncode, proc.stdout + proc.stderr)
 
 
 def refresh_soul() -> list[str]:

@@ -1,4 +1,5 @@
 """Hermes 태스크 흐름: 판단(domain), 흐름(flow, 가짜 Plane·git), 설치 계획(install)."""
+import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -580,7 +581,8 @@ def test_installer_cron_list_fixes_paused_and_wrong_channel():
                "    Deliver:   discord:99\n\n  job2 [paused]\n    Name:      팀 병합 확인\n    Deliver:   discord:10\n\n"
                "  job3 [active]\n    Name:      팀 생존 신호\n    Deliver:   local\n")
     listed = install.parse_cron_list(listing)
-    assert listed["팀 병합 확인"] == {"id": "job2", "state": "paused", "deliver": "discord:10", "monitor": False}
+    assert listed["팀 병합 확인"] == {"id": "job2", "state": "paused", "deliver": "discord:10", "monitor": False,
+                                     "schedule": ""}
     assert install.cron_fixes(listed, planned) == [["cron", "edit", "job1", "--deliver", "discord:10"],
                                                    ["cron", "edit", "job1", "--no-wrap-response"],
                                                    ["cron", "resume", "job2"], ["cron", "edit", "job2", "--no-wrap-response"]]
@@ -684,19 +686,102 @@ def test_flow_human_task_with_reopened_merged_pr_closes():
     assert "완료로 옮겼습니다" in out[0] and "T-1" not in store.data["running"]
 
 
-def test_pull_harness_command_pulls_this_harness_repo_without_task_settings(monkeypatch):
-    from harness.hermes_flow import cli as flow_cli
+def test_pull_harness_command_pulls_this_harness_repo_without_task_settings(tmp_path, monkeypatch):
     import harness.central.app as central_app
+    from harness.hermes_flow import cli as flow_cli
+    from harness.hermes_flow import settings
     seen = {}
+    monkeypatch.setattr(settings, "flow_home", lambda: tmp_path)
 
-    def fake_pull(git, branch):
-        seen["path"], seen["branch"] = git.path, branch
+    def fake_pull(git, branch, source="", setup_handled=False, may_merge=None):
+        seen["path"], seen["branch"], seen["source"] = git.path, branch, source
         return []
 
     monkeypatch.setattr(central_app, "pull_harness", fake_pull)
     monkeypatch.setattr(flow_cli, "build_flow", lambda: (_ for _ in ()).throw(AssertionError("설정을 읽으면 안 된다")))
+    monkeypatch.setattr(flow_cli, "refresh_soul", lambda: [])
+    monkeypatch.setattr(flow_cli, "apply_setup", lambda g, record: [])
     assert flow_cli.main(["pull-harness"]) == 0
-    assert seen == {"path": flow_cli.ROOT, "branch": "main"}
+    assert seen == {"path": flow_cli.ROOT, "branch": "main", "source": "stable"}
+
+
+def test_pull_waits_while_a_task_is_starting_or_coding_but_not_while_waiting_for_people():
+    assert d.pull_blocked_by({"T-1": {"phase": "coding"}, "T-2": {"phase": "review"}, "T-3": {"phase": "starting"}}) == ["T-1", "T-3"]
+    assert d.pull_blocked_by({"T-1": {"phase": "review"}, "T-2": {"phase": "pr"}, "T-3": {"phase": "human"}}) == []
+
+
+def test_pull_command_does_nothing_while_coding(tmp_path, monkeypatch):
+    import harness.central.app as central_app
+    from harness.hermes_flow import cli as flow_cli
+    from harness.hermes_flow import settings
+    from harness.hermes_flow.store import Store
+    monkeypatch.setattr(settings, "flow_home", lambda: tmp_path)
+    data = Store(tmp_path).read()
+    data["running"] = {"T-1": {"phase": "coding"}}
+    Store(tmp_path).write(data)
+    monkeypatch.setattr(central_app, "pull_harness", lambda *a, **k: (_ for _ in ()).throw(AssertionError("받으면 안 된다")))
+    assert flow_cli.pull_own_harness() == []
+
+
+class SetupGit:
+    def __init__(self, head, changed):
+        self._head, self._changed = head, changed
+
+    def head(self):
+        return self._head
+
+    def is_ancestor(self, old, new):
+        return True
+
+    def changed_files(self, old, new):
+        return self._changed
+
+
+def test_setup_is_applied_once_per_commit_and_retried_after_failure(tmp_path, monkeypatch):
+    from harness.hermes_flow import cli as flow_cli
+    record = tmp_path / "harness_setup.json"
+    results = [(False, ["실패"]), (True, ["맞췄습니다"])]
+    monkeypatch.setattr(flow_cli, "reinstall_installed", lambda: results.pop(0))
+    assert flow_cli.apply_setup(SetupGit("a", []), record) == ["실패"]  # 기록이 없으면(예전 방식 PC) 한 번 맞춘다
+    assert not record.exists()
+    assert flow_cli.apply_setup(SetupGit("a", []), record) == ["맞췄습니다"]  # 실패했으면 다음 차례에 다시
+    assert flow_cli.apply_setup(SetupGit("a", []), record) == []
+    assert flow_cli.apply_setup(SetupGit("b", ["README.md"]), record) == []  # 설치 틀이 그대로면 기록만 옮긴다
+    assert '"b"' in record.read_text(encoding="utf-8")
+    results.append((True, ["또 맞춤"]))
+    assert flow_cli.apply_setup(SetupGit("c", ["harness/hermes_flow/install.py"]), record) == ["또 맞춤"]
+
+
+def test_reinstall_passes_saved_worktree_root(tmp_path, monkeypatch):
+    import subprocess as sp
+
+    from harness.hermes_flow import cli as flow_cli
+    from harness.hermes_flow import settings
+    monkeypatch.setattr(settings, "flow_home", lambda: tmp_path)
+    (tmp_path / "settings.json").write_text(json.dumps({"me": "me", "team_file": "t.json", "team_repo": "r",
+                                                        "worktree_root": "W"}), encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(sp, "run", lambda cmd, **k: seen.setdefault("cmd", cmd) and sp.CompletedProcess(cmd, 0, "", ""))
+    ok, _ = flow_cli.reinstall_installed()
+    assert ok and seen["cmd"][-2:] == ["--worktree-root", "W"]
+
+
+def test_reinstall_result_lines():
+    ok = d.reinstall_lines(0, "[그대로] a\n[썼다] C:/h/.env\n[했다] 설치를 마쳤다")
+    assert ok[0].startswith("Hermes 설정(예약 작업, 스크립트, 지시문)을 새 판에 맞췄습니다") and "gateway restart" in ok[1]
+    assert d.reinstall_lines(0, "[그대로] C:/h/.env") == ["Hermes 설정(예약 작업, 스크립트, 지시문)을 새 판에 맞췄습니다"]
+    bad = d.reinstall_lines(1, "[그대로] a\n[실패] 예약 작업 'x'")
+    assert "맞추지 못했습니다" in bad[0] and bad[1] == "[실패] 예약 작업 'x'"
+
+
+def test_installer_fixes_schedule_of_existing_job():
+    from harness.hermes_flow import install
+    from harness.hermes_flow import settings as cfg
+    member = cfg.Member(login="me", name="나", discord_id="1", channel_id="42", plane_user_id="u", coder="claude")
+    listed = install.parse_cron_list("  abc [active]\n    Name:      팀 하네스 받기\n    Schedule:  30 8 * * *\n"
+                                     "    Deliver:   discord:42\n")
+    assert listed["팀 하네스 받기"]["schedule"] == "30 8 * * *"
+    assert ["cron", "edit", "abc", "--schedule", "every 15m"] in install.cron_fixes(listed, install.plan_cron(member))
 
 
 def test_installer_plans_daily_harness_pull_to_member_channel():
@@ -705,6 +790,7 @@ def test_installer_plans_daily_harness_pull_to_member_channel():
     member = cfg.Member(login="me", name="나", discord_id="1", channel_id="42", plane_user_id="u", coder="claude")
     job = next(j for j in install.plan_cron(member) if j["name"] == "팀 하네스 받기")
     assert "team_pull_harness.py" in job["args"] and "discord:42" in job["args"]
+    assert job["args"][0] == "every 15m"
     assert install.SCRIPTS["team_pull_harness.py"] == "pull-harness"
 
 
@@ -726,6 +812,7 @@ def test_candidate_notice_adds_button_hint_and_script_passes_flag():
 
 def test_installer_keeps_buttons_open_long_enough():
     import inspect
+
     from harness.hermes_flow import install
     assert install.CLARIFY_TIMEOUT >= 600
     keys = {k: v for k, v, _ in install.CONFIG}
@@ -772,6 +859,7 @@ def test_install_env_raises_command_timeout():
 
 def test_locale_overlay_keys_exist_in_hermes_shape():
     import yaml
+
     from harness.hermes_flow import install
     d = yaml.safe_load(install.LOCALE_KO.read_text(encoding="utf-8"))
     assert d["gateway"]["clarify"]["skip_hint"] and d["platform"]["discord"]["prompt"]["clarify_hint_buttons"]
@@ -954,7 +1042,9 @@ def test_old_style_auto_start_still_sends_channel_notice(monkeypatch):
 def test_pull_refreshes_installed_soul_when_template_changes(tmp_path, monkeypatch):
     from harness.central import app
     from harness.hermes_flow import cli, settings
-    monkeypatch.setattr(app, "pull_harness", lambda g, b: [])
+    monkeypatch.setattr(app, "pull_harness", lambda *a, **k: [])
+    monkeypatch.setattr(cli, "apply_setup", lambda g, record: [])
+    monkeypatch.setattr(settings, "flow_home", lambda: tmp_path / "flow")
     monkeypatch.setattr(settings, "hermes_home", lambda: tmp_path)
     monkeypatch.setattr(settings, "load_settings", lambda: make_flow([])[0].s)
     (tmp_path / "SOUL.md").write_text("옛 지시", encoding="utf-8")

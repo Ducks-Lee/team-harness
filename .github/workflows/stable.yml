@@ -1,0 +1,37 @@
+# main에 push하면 하네스 시험을 돌리고, 통과한 커밋만 stable로 옮긴다.
+# 팀원 PC의 Hermes는 15분마다 stable을 받는다(harness/hermes_flow/cli.py pull-harness).
+name: 시험 통과한 하네스를 stable로
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stable
+  cancel-in-progress: false
+
+jobs:
+  test-and-promote:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - name: 하네스 시험
+        shell: bash
+        env:
+          PYTHONUTF8: "1"  # 러너 기본 인코딩(cp1252)으로는 한글 시험 파일을 쓰지 못한다
+        run: |
+          git config --global user.name "harness-ci"
+          git config --global user.email "harness-ci@users.noreply.github.com"
+          uv run --no-project --python 3.12 --with pytest --with pyyaml python -m pytest -q -p no:cacheprovider harness
+      - name: stable로 옮기기(fast-forward만)
+        if: github.ref == 'refs/heads/main'  # 손으로 돌릴 때 다른 브랜치를 올리지 않는다
+        shell: bash
+        run: git push origin "HEAD:refs/heads/stable"

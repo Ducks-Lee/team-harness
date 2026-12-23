@@ -252,6 +252,20 @@ def test_pull_harness_fast_forward_and_quiet_when_current(tmp_path):
     assert (local / "harness" / "roles.json").is_file()
 
 
+def test_pull_harness_takes_only_tested_branch_and_can_wait_before_merge(tmp_path):
+    from harness.central.app import pull_harness
+    work, local = make_remote(tmp_path)
+    push_change(work, "harness/hermes_flow/install.py", "# 새 설치\n", version="1.2")
+    git(work, "push", "-q", "origin", "HEAD:stable")
+    assert pull_harness(Git(local), "main", "stable", may_merge=lambda: False) == []  # 받는 사이 태스크가 시작됨
+    lines = pull_harness(Git(local), "main", "stable", setup_handled=True)
+    assert lines == [lines[0]] and lines[0].startswith("하네스를 받았습니다: 판 1.0 → 1.2")  # 설치 안내는 부르는 쪽 몫
+    push_change(work, "README.md", "x", version="1.3")  # 시험을 통과하기 전(main에만 있음)에는 받지 않는다
+    assert pull_harness(Git(local), "main", "stable") == []
+    git(work, "push", "-q", "origin", "HEAD:stable")
+    assert pull_harness(Git(local), "main", "stable")[0].startswith("하네스를 받았습니다: 판 1.2 → 1.3")
+
+
 def test_pull_harness_refuses_dirty_or_diverged(tmp_path):
     work, local = make_remote(tmp_path)
     c = central(tmp_path, FakePlane([]), harness_git=Git(local))

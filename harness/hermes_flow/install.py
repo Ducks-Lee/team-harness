@@ -90,7 +90,8 @@ def plan_cron(member: cfg.Member) -> list[dict]:
                                          "--script", "team_sync.py", "--deliver", target, "--no-wrap-response", *tz]},
         {"name": "팀 생존 신호", "args": ["every 5m", "--name", "팀 생존 신호", "--no-agent",
                                       "--script", "team_heartbeat.py", "--deliver", "local", *tz]},
-        {"name": "팀 하네스 받기", "args": ["30 8 * * *", "--name", "팀 하네스 받기", "--no-agent",
+        # 시험을 통과한 하네스(stable)를 15분마다 확인해 받는다. 시작·코딩 중인 태스크가 있으면 다음 차례로 미룬다.
+        {"name": "팀 하네스 받기", "args": ["every 15m", "--name", "팀 하네스 받기", "--no-agent",
                                        "--script", "team_pull_harness.py", "--deliver", target, "--no-wrap-response", *tz]},
         # 에이전트 없이 스크립트가 고르고 시작한 뒤 새 스레드에서 Hermes를 깨운다(autothread.py).
         {"name": "팀 자동 시작", "args": ["every 30m", "--name", "팀 자동 시작", "--no-agent",
@@ -130,21 +131,23 @@ def mcp_disabled(list_output: str, name: str = "plane") -> bool:
 
 
 def parse_cron_list(list_output: str) -> dict[str, dict]:
-    """`hermes cron list --all` 출력 → 작업 이름별 {id, state, deliver, monitor}. 작업 머리 줄은 '  <id> [active]' 꼴이다.
+    """`hermes cron list --all` 출력 → 작업 이름별 {id, state, deliver, monitor, schedule}. 작업 머리 줄은 '  <id> [active]' 꼴이다.
 
     monitor는 '감시 스크립트가 바뀌면 에이전트를 부르는' 옛 방식 작업인지다(목록의 Monitor 줄)."""
     jobs, current = {}, None
     for line in _plain(list_output).splitlines():
         head = re.match(r"^  (\S+) \[(\w+)\]\s*$", line)
         if head:
-            current = {"id": head.group(1), "state": head.group(2), "deliver": "", "monitor": False}
+            current = {"id": head.group(1), "state": head.group(2), "deliver": "", "monitor": False, "schedule": ""}
             continue
-        row = re.match(r"^    (Name|Deliver|Monitor):\s*(.*)$", line)
+        row = re.match(r"^    (Name|Deliver|Monitor|Schedule):\s*(.*)$", line)
         if current is not None and row:
             if row.group(1) == "Name":
                 jobs[row.group(2).strip()] = current
             elif row.group(1) == "Monitor":
                 current["monitor"] = bool(row.group(2).strip())
+            elif row.group(1) == "Schedule":
+                current["schedule"] = row.group(2).strip()
             else:
                 current["deliver"] = row.group(2).strip()
     return jobs
@@ -175,6 +178,8 @@ def cron_fixes(listed: dict[str, dict], planned: list[dict]) -> list[list[str]]:
             out.append(["cron", "resume", have["id"]])
         if have["deliver"] != planned_deliver(job):
             out.append(["cron", "edit", have["id"], "--deliver", planned_deliver(job)])
+        if have.get("schedule") and have["schedule"] != job["args"][0]:  # 주기를 바꾼 작업(예: 하네스 받기 하루 한 번 → 15분)
+            out.append(["cron", "edit", have["id"], "--schedule", job["args"][0]])
         if "--no-wrap-response" in job["args"]:  # 목록에 보이지 않는 값이라 매번 맞춘다(영어 머리말·꼬리말 없이 보낸다)
             out.append(["cron", "edit", have["id"], "--no-wrap-response"])
     return out
