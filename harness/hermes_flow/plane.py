@@ -24,6 +24,7 @@ class PlaneClient:
         if not api_key:
             raise PlaneError("PLANE_API_KEY 환경 변수가 없다")
         self.root = f"{base_url.rstrip('/')}/api/v1/workspaces/{workspace}/"
+        self.web = f"{base_url.rstrip('/')}/{workspace}/"
         self.project = f"projects/{project_id}/"
         self.identifier = project_identifier
         self.key = api_key
@@ -89,6 +90,28 @@ class PlaneClient:
 
     def states(self) -> list[dict]:
         return self._pages(self.project + "states")
+
+    # ---- 변동 알림용 읽기 ----
+
+    def assigned(self, user_id: str) -> list[dict]:
+        """이 사람이 담당인 작업 항목: {id, ref, name, state, updated}."""
+        return [{"id": x["id"], "ref": f"{self.identifier}-{x.get('sequence_id')}", "name": x.get("name", ""),
+                 "state": x.get("state") or "", "updated": x.get("updated_at") or ""}
+                for x in self._pages(self.project + "work-items") if user_id in _ids(x.get("assignees"))]
+
+    def comments(self, item_id: str) -> list[dict]:
+        """댓글을 오래된 것부터: {id, actor, text(HTML)}. Plane은 새것부터 준다."""
+        rows = sorted(self._pages(self.project + f"work-items/{item_id}/comments"), key=lambda c: c.get("created_at") or "")
+        return [{"id": c["id"], "actor": c.get("actor") or c.get("created_by") or "", "text": c.get("comment_html") or ""}
+                for c in rows]
+
+    def state_actor(self, item_id: str) -> str:
+        """마지막으로 상태를 바꾼 사람(변경 기록은 오래된 것부터 온다). 모르면 빈 값."""
+        changes = [a for a in self._pages(self.project + f"work-items/{item_id}/activities") if a.get("field") == "state"]
+        return (changes[-1].get("actor") or "") if changes else ""
+
+    def item_url(self, ref: str) -> str:
+        return f"{self.web}browse/{ref}/"
 
     # ---- 쓰기 ----
 

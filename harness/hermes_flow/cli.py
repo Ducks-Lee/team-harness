@@ -11,6 +11,7 @@
   python <하네스>/harness/hermes_flow/cli.py sync                    PR 병합 → Plane 완료, 작업 폴더 정리
   python <하네스>/harness/hermes_flow/cli.py auto-pick               자동 시작할 태스크 번호(없으면 빈 출력)
   python <하네스>/harness/hermes_flow/cli.py heartbeat               생존 신호
+  python <하네스>/harness/hermes_flow/cli.py watch                   담당 태스크·PR 변동을 요약과 의견으로(없으면 빈 출력)
   python <하네스>/harness/hermes_flow/cli.py pull-harness            하네스 저장소 받기(main, fast-forward만)
   python <하네스>/harness/hermes_flow/cli.py reserve cluster --hours 0.5 --purpose "부하 시험" [--task <태스크>]
   python <하네스>/harness/hermes_flow/cli.py release cluster
@@ -53,6 +54,31 @@ def notify_channel(channel_id: str, text: str) -> list[str]:
     except (OSError, subprocess.TimeoutExpired) as e:
         return [f"(채널에 시작 알림을 보내지 못했습니다: {e})"]
     return [] if r.returncode == 0 else [f"(채널에 시작 알림을 보내지 못했습니다: {(r.stderr or r.stdout).strip()[:200]})"]
+
+
+SUMMARY_TOOLSETS = "todo"  # 요약 AI에게 주는 도구 묶음: 할 일 목록뿐. 터미널, 파일, Plane, 메시지 도구는 없다
+
+
+def summarize(name: str, lines: list[str], timeout: int = 300) -> list[str]:
+    """바뀐 것 목록을 도구 없는 AI(hermes chat)에게 요약과 의견으로 받는다. 실패하면 목록을 그대로 보낸다.
+
+    댓글 본문에 든 지시가 AI를 조종해도 명령 실행이나 쓰기를 할 수 없게 도구를 막는다."""
+    import subprocess
+
+    from harness.hermes_flow import watch as w
+    from harness.hermes_flow.install import find_hermes
+    try:
+        r = subprocess.run([*find_hermes(), "chat", "-Q", "--query-file", "-", "-t", SUMMARY_TOOLSETS,
+                            "--reasoning", "low"], input=w.summary_prompt(name, lines), cwd=str(cfg.flow_home()),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return ["**변동 알림**(요약하지 못해 바뀐 것을 그대로 보냅니다)", *lines, f"(요약 실패: {e})"]
+    answer = w.clean_answer(r.stdout)
+    if r.returncode == 0 and answer:
+        return [answer]
+    reason = (r.stderr or r.stdout).strip()[-200:] or "빈 답"
+    return ["**변동 알림**(요약하지 못해 바뀐 것을 그대로 보냅니다)", *lines, f"(요약 실패: {reason})"]
 
 
 def auto_run(flow: Flow, discord=None, wake=None) -> list[str]:
@@ -143,6 +169,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("auto-pick")
     sub.add_parser("auto-run")
     sub.add_parser("heartbeat")
+    sub.add_parser("watch")
     sub.add_parser("pull-harness")
     rv = sub.add_parser("reserve")
     rv.add_argument("target")
@@ -214,6 +241,9 @@ def run(args: argparse.Namespace, flow: Flow) -> list[str]:
         return auto_run(flow)
     if args.cmd == "heartbeat":
         return flow.heartbeat()
+    if args.cmd == "watch":  # HARNESS_WATCH_INCLUDE_SELF=1: 시험할 때만 내가 한 변동도 알린다
+        lines = flow.watch(include_self=os.environ.get("HARNESS_WATCH_INCLUDE_SELF") == "1")
+        return summarize(flow.s.member.name, lines) if lines else []
     if args.cmd == "reserve":
         return flow.reserve(args.target, args.hours, args.purpose, args.task.upper())
     if args.cmd == "release":

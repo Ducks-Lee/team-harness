@@ -7,7 +7,7 @@
   2. Hermes .env의 Discord 허용값: DISCORD_ALLOWED_USERS(나, 기획자), DISCORD_ALLOWED_CHANNELS, DISCORD_HOME_CHANNEL(내 채널), 명령 대기 상한 TERMINAL_MAX_FOREGROUND_TIMEOUT(60분)
   3. 상시 지시 파일: <Hermes 폴더>/SOUL.md
   4. Plane 연결: hermes mcp add plane (키는 ${PLANE_API_KEY} 참조로만 적는다)
-  5. 예약 작업 스크립트(<Hermes 폴더>/scripts/team_*.py)와 예약 작업 다섯 개 등록
+  5. 예약 작업 스크립트(<Hermes 폴더>/scripts/team_*.py)와 예약 작업 여섯 개 등록
 비밀값은 받지 않는다. PLANE_API_KEY는 사용자 환경 변수로 미리 넣어 둔다.
 계층: 무엇을 바꿀지 정하는 함수(plan_*)는 순수 함수, 파일 쓰기와 hermes 명령은 Installer에만 있다.
 """
@@ -42,7 +42,7 @@ CONFIG = (  # (설정 이름, 값, 실패 때 보일 이름)
 SOUL_TEMPLATE = ROOT / "harness" / "hermes_flow" / "SOUL.template.md"
 LOCALE_KO = ROOT / "harness" / "hermes_flow" / "locale.ko.yaml"  # Discord에서 길게 보이는 Hermes 문구를 줄인다
 SCRIPTS = {"team_candidates.py": ("candidates", "--notice"), "team_sync.py": "sync", "team_heartbeat.py": "heartbeat",
-           "team_autopick.py": "auto-run", "team_pull_harness.py": "pull-harness"}
+           "team_autopick.py": "auto-run", "team_pull_harness.py": "pull-harness", "team_watch.py": "watch"}
 
 
 # ---- 무엇을 바꿀지(판단) ----
@@ -95,6 +95,9 @@ def plan_cron(member: cfg.Member) -> list[dict]:
         # 에이전트 없이 스크립트가 고르고 시작한 뒤 새 스레드에서 Hermes를 깨운다(autothread.py).
         {"name": "팀 자동 시작", "args": ["every 30m", "--name", "팀 자동 시작", "--no-agent",
                                       "--script", "team_autopick.py", "--deliver", target, "--no-wrap-response", *tz]},
+        # 스크립트가 바뀐 것만 고르고, 있을 때만 도구 없는 AI에게 요약과 의견을 받아 보낸다(cli.py watch).
+        {"name": "팀 변동 알림", "args": ["every 5m", "--name", "팀 변동 알림", "--no-agent",
+                                      "--script", "team_watch.py", "--deliver", target, "--no-wrap-response", *tz]},
     ]
 
 

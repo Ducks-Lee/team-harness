@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from harness.hermes_flow import domain as d
+from harness.hermes_flow import watch as w
 from harness.hermes_flow.settings import Settings
 
 STARTABLE_GROUPS = {"backlog", "unstarted"}  # 자동 시작이 고르는 상태
@@ -389,6 +390,83 @@ class Flow:
         except Exception as e:  # noqa: BLE001 - 댓글 실패로 이어 하기를 되돌리지 않는다
             lines.append(f"(Plane 댓글을 달지 못했습니다: {e})")
         return lines
+
+    # ---- 주기 확인: 변동 알림 ----
+
+    def watch(self, include_self: bool = False) -> list[str]:
+        """담당 태스크와 내 PR·검토 요청 PR의 변동. 첫 실행은 지금 상태를 기록만 한다.
+
+        바뀐 것만 다시 읽는다: 태스크는 수정 시각이 바뀐 것(Plane은 댓글을 달아도 수정 시각을 올린다),
+        PR은 수정 시각이나 검사 결과가 바뀐 것. 알릴 것이 없으면 빈 목록."""
+        old = self.store.read().get("watch")
+        first = old is None
+        old = old or {"tasks": {}, "prs": {}, "errors": []}
+        member = self.s.member
+        me = {member.plane_user_id, member.login}
+        events, errors = [], []
+        # 한 곳에서 도중에 실패하면 그곳의 기록도 사건도 버린다(다음 확인에서 다시 본다. 같은 사건을 두 번 알리지 않는다).
+        try:
+            found: list = []
+            tasks = self._watch_tasks(old["tasks"], first, me, include_self, found)
+            events += found
+        except Exception as e:  # noqa: BLE001 - Plane이 안 돼도 GitHub 변동은 알린다
+            tasks = old["tasks"]
+            errors.append(f"Plane을 읽지 못했습니다: {e}")
+        try:
+            found = []
+            prs = self._watch_prs(old["prs"], first, me, include_self, found)
+            events += found
+        except Exception as e:  # noqa: BLE001 - GitHub가 안 돼도 Plane 변동은 알린다
+            prs = old["prs"]
+            errors.append(f"GitHub PR을 읽지 못했습니다: {e}")
+        with self.store.editing() as data:
+            data["watch"] = {"tasks": tasks, "prs": prs, "errors": errors}
+        # 같은 오류는 처음 한 번만 알린다(5분마다 같은 오류로 AI를 깨우지 않는다).
+        return w.watch_output(events, [x for x in errors if x not in old.get("errors", [])])
+
+    def _watch_tasks(self, old: dict, first: bool, me: set[str], include_self: bool, events: list) -> dict:
+        state_names = {st["id"]: st["name"] for st in self.states()}
+        finished = self.state_ids(FINISHED_GROUPS)
+        names = {m.plane_user_id: m.name for m in self.s.team.members.values()}
+        out = {}
+        for cur in self.plane.assigned(self.s.member.plane_user_id):
+            prev = old.get(cur["id"])
+            if prev is None and cur["state"] in finished:
+                continue  # 이미 끝난 태스크는 보지 않는다
+            snap = {"ref": cur["ref"], "name": cur["name"], "state": cur["state"], "updated": cur["updated"],
+                    "comments": (prev or {}).get("comments", [])}
+            if prev is None or prev.get("updated") != cur["updated"]:
+                comments = self.plane.comments(cur["id"])
+                actor = self.plane.state_actor(cur["id"]) if prev and prev.get("state") != cur["state"] else ""
+                if not first:
+                    events += w.task_events(prev, cur, comments, actor, me, names, state_names,
+                                            self.plane.item_url(cur["ref"]), include_self)
+                snap["comments"] = [c["id"] for c in comments]
+            if cur["state"] not in finished:  # 끝난 태스크는 알린 뒤 기록에서 뺀다
+                out[cur["id"]] = snap
+        return out
+
+    def _watch_prs(self, old: dict, first: bool, me: set[str], include_self: bool, events: list) -> dict:
+        login = self.s.member.login
+        open_ = {str(p["number"]): p for p in self.git.open_prs(self.s.team_repo)}
+        mine = {n for n, p in open_.items() if p["author"] == login or login in p["asked"]}
+        out = {}
+        for number in sorted(mine | set(old), key=int):  # 검토를 마치면 요청 목록에서 빠지므로 닫힐 때까지 계속 본다
+            prev = old.get(number)
+            listed = open_.get(number)
+            if prev and listed and prev.get("updated") == listed["updated"] \
+                    and prev.get("checks") == w.check_bucket(listed["checks"]):
+                out[number] = prev
+                continue
+            cur = self.git.pr_detail(self.s.team_repo, int(number))
+            cur["checks"] = w.check_bucket(cur["checks"])
+            if listed:  # 다음 비교는 목록의 수정 시각과 한다
+                cur["updated"] = listed["updated"]
+            if not first:
+                events += w.pr_events(prev, cur, me, include_self)
+            if cur["state"] == "OPEN":
+                out[number] = w.pr_snapshot(cur)
+        return out
 
     # ---- 주기 확인: 병합 → 완료 ----
 

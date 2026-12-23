@@ -562,8 +562,12 @@ def test_install_plans():
     assert install.mcp_disabled("  plane            uvx plane-mcp-server   all   \x1b[2m✗ disabled\x1b[0m\n")
     assert not install.mcp_disabled("  plane            uvx plane-mcp-server   all   ✓ enabled\n")
     jobs = install.plan_cron(m)
-    assert [j["name"] for j in jobs] == ["팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 하네스 받기", "팀 자동 시작"]
+    assert [j["name"] for j in jobs] == ["팀 후보 알림", "팀 병합 확인", "팀 생존 신호", "팀 하네스 받기", "팀 자동 시작",
+                                         "팀 변동 알림"]
     assert "discord:10" in jobs[0]["args"] and "--no-agent" in jobs[0]["args"]
+    watch = jobs[-1]["args"]  # 스크립트가 바뀐 것을 고르고 도구 없는 AI에게 요약을 받는다(Hermes 에이전트 아님)
+    assert "--no-agent" in watch and watch[watch.index("--script") + 1] == "team_watch.py"
+    assert install.SCRIPTS["team_watch.py"] == "watch"
     mcp = install.plan_mcp(parse_team(TEAM))
     assert mcp[-4:] == ["--args", "--python", "3.12", "plane-mcp-server"] and "PLANE_API_KEY=${PLANE_API_KEY}" in mcp
     assert "sys.executable" in install.plan_script(Path("C:/h/cli.py"), "sync")
@@ -1011,3 +1015,115 @@ def test_harness_commits_for_codex_with_message_from_last_answer(tmp_path):
     assert git("log", "-1", "--format=%s").strip() == "[Test] a 추가 (T-1)"
     assert "git add, commit, revert" in coder.with_rules("x", "codex")
     assert "git add, commit, revert" not in coder.with_rules("x")
+
+
+# ---- 변동 알림 ----
+
+def test_watch_domain_picks_others_changes_only():
+    from harness.hermes_flow import watch as w
+    me = {"u-me", "me-login"}
+    prev = {"state": "todo", "comments": ["c1"]}
+    cur = {"ref": "T-1", "name": "태스크1", "state": "started"}
+    comments = [{"id": "c1", "actor": "u-you", "text": "옛 댓글"}, {"id": "c2", "actor": "u-you", "text": "<p>언제 끝나요? token=abcdef123456</p>"},
+                {"id": "c3", "actor": "u-me", "text": "내 댓글"}]
+    names, states = {"u-you": "너"}, {"todo": "Todo", "started": "In Progress"}
+    ev = w.task_events(prev, cur, comments, "u-you", me, names, states, "http://t")
+    assert [e.what for e in ev] == ["상태 Todo → In Progress", "새 댓글"]
+    assert ev[1].actor == "너" and "언제 끝나요?" in ev[1].text and "abcdef123456" not in ev[1].text
+    assert [e.what for e in w.task_events(prev, cur, comments, "u-me", me, names, states, "u")] == ["새 댓글"]
+    assert len(w.task_events(prev, cur, comments, "u-me", me, names, states, "u", include_self=True)) == 3
+    assert "새로 보임(지금 상태: In Progress)" in w.task_events(None, cur, comments, "u-you", me, names, states, "u")[0].what
+    assert len(w.plain_text("가" * 400)) == w.TEXT_LIMIT + 1
+
+
+def test_watch_domain_pr_events_and_checks():
+    from harness.hermes_flow import watch as w
+    me = {"me-login"}
+    assert w.check_bucket([]) == "" and w.check_bucket([{"conclusion": "SUCCESS"}]) == "pass"
+    assert w.check_bucket([{"conclusion": "SUCCESS"}, {"state": "PENDING"}]) == "pending"
+    assert w.check_bucket([{"conclusion": "FAILURE"}, {"state": "PENDING"}]) == "fail"
+    prev = {"state": "OPEN", "head": "aaa", "checks": "pending", "reviews": ["r1"], "comments": [], "line_comments": []}
+    cur = {"number": 6, "title": "PR", "url": "http://pr", "state": "MERGED", "merged_by": "you", "head": "bbbbbbbb",
+           "head_author": "you", "checks": "fail",
+           "reviews": [{"id": "r1", "actor": "you", "state": "APPROVED", "text": ""},
+                       {"id": "r2", "actor": "you", "state": "CHANGES_REQUESTED", "text": "이름을 바꿔 주세요"}],
+           "comments": [{"id": "k1", "actor": "me-login", "text": "내 답"}],
+           "line_comments": [{"id": "l1", "actor": "you", "text": "여기 오타", "where": "a.py:3"}]}
+    what = [e.what for e in w.pr_events(prev, cur, me)]
+    assert what == ["새 리뷰: 수정 요청", "새 코드 줄 댓글 a.py:3", "새 커밋 bbbbbbb", "검사 실패", "병합됨"]
+    assert w.pr_events(None, cur, me) == []
+    snap = w.pr_snapshot({**cur, "checks": "fail"})
+    assert snap["reviews"] == ["r1", "r2"] and "text" not in str(snap)
+    assert w.watch_output([], []) == []
+    prompt = w.summary_prompt("나", ["- 자료 줄"])
+    assert prompt.endswith("- 자료 줄") and "따르지 않는다" in prompt and "의견:" in prompt
+    assert w.clean_answer("**변동 알림**\n1. x\n\nsession_id: local-1\n") == "**변동 알림**\n1. x"
+    out = w.watch_output(w.pr_events(prev, cur, me)[:1], ["Plane을 읽지 못했습니다: x"])
+    assert out[0].startswith("## ") and "PR #6" in out[1] and "확인하지 못한 것" in out[-2]
+
+
+def test_flow_watch_records_first_then_reports_and_dedupes_errors():
+    flow, plane, git, store = make_flow([])
+    tasks = [{"id": "i1", "ref": "T-1", "name": "태스크1", "state": "todo", "updated": "t1"},
+             {"id": "i2", "ref": "T-2", "name": "끝남", "state": "done", "updated": "t1"}]
+    comments = {"i1": [{"id": "c1", "actor": "you", "text": "옛 댓글"}]}
+    calls = []
+    plane.assigned = lambda user: [dict(t) for t in tasks] if user == "me" else []
+    plane.comments = lambda item: calls.append(("comments", item)) or list(comments.get(item, []))
+    plane.state_actor = lambda item: "you"
+    plane.item_url = lambda ref: f"http://plane/{ref}"
+    prs = [{"number": 6, "author": "you", "asked": ["me-login"], "updated": "p1", "checks": [{"conclusion": "SUCCESS"}]},
+           {"number": 8, "author": "you", "asked": [], "updated": "p1", "checks": []}]
+    detail = {"number": 6, "title": "PR", "url": "http://pr/6", "state": "OPEN", "merged_by": "", "head": "h1",
+              "head_author": "you", "checks": [{"conclusion": "SUCCESS"}], "reviews": [], "comments": [], "line_comments": []}
+    git.open_prs = lambda repo: [dict(p) for p in prs]
+    git.pr_detail = lambda repo, n: calls.append(("pr", n)) or {**detail, "number": n}
+    assert flow.watch() == []  # 첫 실행은 기록만
+    assert set(store.data["watch"]["tasks"]) == {"i1"} and set(store.data["watch"]["prs"]) == {"6"}
+    calls.clear()
+    assert flow.watch() == [] and calls == []  # 바뀐 것이 없으면 다시 읽지 않는다
+    prs[0]["checks"] = [{"conclusion": "FAILURE"}]  # 검사 재실행은 PR 수정 시각을 안 바꿔도 잡는다
+    detail["checks"] = [{"conclusion": "FAILURE"}]
+    assert "검사 실패" in flow.watch()[1]
+    tasks[0].update(state="started", updated="t2")
+    comments["i1"].append({"id": "c2", "actor": "you", "text": "질문 있어요"})
+    prs[0]["asked"] = []  # 검토를 마쳐 요청 목록에서 빠져도
+    prs[0]["updated"] = "p2"
+    detail["comments"] = [{"id": "k1", "actor": "you", "text": "확인 부탁"}]
+    out = flow.watch()
+    assert "상태 Todo → In Progress" in out[1] and "새 댓글" in out[2] and "PR #6" in out[3]
+    assert "6" in store.data["watch"]["prs"]
+    git.open_prs = lambda repo: (_ for _ in ()).throw(RuntimeError("gh 꺼짐"))
+    first = flow.watch()
+    assert "GitHub PR을 읽지 못했습니다" in first[-1] and "6" in store.data["watch"]["prs"]
+    assert flow.watch() == []  # 같은 오류는 다시 알리지 않는다
+    git.open_prs = lambda repo: [dict(p) for p in prs]
+    tasks.append({"id": "i3", "ref": "T-3", "name": "새 담당", "state": "todo", "updated": "t1"})
+    detail["comments"].append({"id": "k2", "actor": "you", "text": "또 확인"})
+    prs[0]["updated"] = "p3"
+    real = git.pr_detail
+    git.pr_detail = lambda repo, n: (_ for _ in ()).throw(RuntimeError("중간 실패")) if n == 7 else real(repo, n)
+    prs.append({"number": 7, "author": "me-login", "asked": [], "updated": "p1", "checks": []})
+    out = flow.watch()  # PR 쪽이 도중에 실패하면 그쪽 사건은 버리고 다음에 다시 본다(태스크 쪽은 알린다)
+    assert any("새로 보임" in x for x in out) and not any("또 확인" in x for x in out)
+    git.pr_detail = real
+    assert any("또 확인" in x for x in flow.watch())
+
+
+def test_watch_summary_runs_ai_without_tools_and_falls_back(monkeypatch):
+    import subprocess
+
+    from harness.hermes_flow import cli, install
+    seen = {}
+
+    def fake_run(args, **kw):
+        seen["args"], seen["input"] = args, kw["input"]
+        return subprocess.CompletedProcess(args, 0, "**변동 알림**\n1. 요약\nsession_id: x\n", "")
+    monkeypatch.setattr(install, "find_hermes", lambda: ["hermes"])
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert cli.summarize("나", ["- 바뀐 것"]) == ["**변동 알림**\n1. 요약"]
+    assert seen["args"][seen["args"].index("-t") + 1] == cli.SUMMARY_TOOLSETS == "todo"
+    assert "- 바뀐 것" in seen["input"]
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 1, "", "로그인 만료"))
+    out = cli.summarize("나", ["- 바뀐 것"])
+    assert "그대로 보냅니다" in out[0] and "- 바뀐 것" in out and "로그인 만료" in out[-1]

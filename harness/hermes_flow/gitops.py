@@ -136,3 +136,48 @@ class GitOps:
         if proc.returncode != 0:
             return []
         return [p for p in json.loads(proc.stdout or "[]") if str(p.get("headRefName", "")).startswith("agent/")]
+
+    # ---- 변동 알림용 읽기 ----
+
+    def open_prs(self, repo: Path) -> list[dict]:
+        """열린 PR: {number, author, asked(검토 요청 받은 계정들), updated, checks(검사 묶음)}.
+
+        검사를 다시 돌려도 PR 수정 시각은 바뀌지 않을 수 있어 검사 묶음을 목록에서 함께 읽는다."""
+        proc = _run(["gh", "pr", "list", "--state", "open", "--json",
+                     "number,author,reviewRequests,updatedAt,statusCheckRollup", "--limit", "500"],
+                    repo, check=False, timeout=120)
+        if proc.returncode != 0:
+            raise GitError(f"PR 목록을 읽지 못했다: {(proc.stderr or proc.stdout).strip()[-300:]}")
+        return [{"number": p["number"], "author": (p.get("author") or {}).get("login", ""),
+                 "asked": [r.get("login", "") for r in p.get("reviewRequests") or [] if r.get("login")],
+                 "updated": p.get("updatedAt", ""), "checks": p.get("statusCheckRollup") or []}
+                for p in json.loads(proc.stdout or "[]")]
+
+    def pr_detail(self, repo: Path, number: int) -> dict:
+        """PR 하나의 리뷰, 댓글, 코드 줄 댓글, 검사, 머리 커밋, 상태. 형식은 watch.pr_events의 cur."""
+        fields = "number,title,url,state,mergedBy,headRefOid,commits,reviews,comments,statusCheckRollup,updatedAt"
+        proc = _run(["gh", "pr", "view", str(number), "--json", fields], repo, check=False, timeout=120)
+        if proc.returncode != 0:
+            raise GitError(f"PR #{number}을 읽지 못했다: {(proc.stderr or proc.stdout).strip()[-300:]}")
+        p = json.loads(proc.stdout or "{}")
+        lines = _run(["gh", "api", "--paginate", "--jq", ".[]", f"repos/{{owner}}/{{repo}}/pulls/{number}/comments"], repo,
+                     check=False, timeout=120)
+        if lines.returncode != 0:
+            raise GitError(f"PR #{number} 코드 줄 댓글을 읽지 못했다: {(lines.stderr or lines.stdout).strip()[-300:]}")
+        commits = p.get("commits") or []
+        authors = (commits[-1].get("authors") or [{}]) if commits else [{}]
+
+        def who(x: dict | None) -> str:
+            return (x or {}).get("login", "")
+
+        return {"number": p["number"], "title": p.get("title", ""), "url": p.get("url", ""), "state": p.get("state", ""),
+                "merged_by": who(p.get("mergedBy")), "head": p.get("headRefOid", ""),
+                "head_author": authors[0].get("login", ""), "updated": p.get("updatedAt", ""),
+                "checks": p.get("statusCheckRollup") or [],
+                "reviews": [{"id": str(r.get("id", "")), "actor": who(r.get("author")), "state": r.get("state", ""),
+                             "text": r.get("body", "")} for r in p.get("reviews") or []],
+                "comments": [{"id": str(c.get("id", "")), "actor": who(c.get("author")), "text": c.get("body", "")}
+                             for c in p.get("comments") or []],
+                "line_comments": [{"id": str(c.get("id", "")), "actor": who(c.get("user")), "text": c.get("body", ""),
+                                   "where": f"{c.get('path', '')}:{c.get('line') or c.get('original_line') or ''}"}
+                                  for c in (json.loads(x) for x in lines.stdout.splitlines() if x.strip())]}
