@@ -90,7 +90,7 @@ def plan_cron(member: cfg.Member) -> list[dict]:
                                          "--script", "team_sync.py", "--deliver", target, "--no-wrap-response", *tz]},
         {"name": "팀 생존 신호", "args": ["every 5m", "--name", "팀 생존 신호", "--no-agent",
                                       "--script", "team_heartbeat.py", "--deliver", "local", *tz]},
-        # 시험을 통과한 하네스(stable)를 15분마다 확인해 받는다. 시작·코딩 중인 태스크가 있으면 다음 차례로 미룬다.
+        # 시험을 통과한 하네스(main)를 15분마다 확인해 받는다. 시작·코딩 중인 태스크가 있으면 다음 차례로 미룬다.
         {"name": "팀 하네스 받기", "args": ["every 15m", "--name", "팀 하네스 받기", "--no-agent",
                                        "--script", "team_pull_harness.py", "--deliver", target, "--no-wrap-response", *tz]},
         # 에이전트 없이 스크립트가 고르고 시작한 뒤 새 스레드에서 Hermes를 깨운다(autothread.py).

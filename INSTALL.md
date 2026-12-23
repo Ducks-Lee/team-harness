@@ -74,7 +74,6 @@
    - 작업할 폴더에서 아래를 실행한다. GitHub 로그인 창이 뜨면 로그인한다.
    - `git clone https://github.com/encore-ai-campus/MLO01-FINAL-5TEAM.git`
    - `git clone https://github.com/Ducks-Lee/team-harness.git team-harness`
-   - 이어서 `git -C team-harness reset --hard origin/stable`을 실행한다. main에는 아직 시험을 통과하지 않은 커밋이 있을 수 있어, 시험을 통과한 판(stable)에서 시작한다. Hermes가 이후 15분마다 stable을 받는다.
 2. **팀 저장소는 dev 브랜치로**
    - `cd MLO01-FINAL-5TEAM`
    - `git switch dev`

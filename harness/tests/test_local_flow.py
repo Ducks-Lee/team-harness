@@ -351,7 +351,7 @@ def test_branch_scope_is_read_from_branch_config_and_human_scope_blocks_outside_
     assert local_check.branch_scope(repo, "agent/t-2") == [] and local_check.branch_scope(repo, None) == []
     target = local_check.Target(repo, "HEAD", "agent/t-1", "origin/dev")
     assert local_check.human_scope(target, "HEAD").problems == []
-    monkeypatch.setattr(local_check, "github_login", lambda r: "1ritaron8")
+    monkeypatch.setattr(local_check, "github_login", lambda r: "vvjeffvv3")
     monkeypatch.setattr(local_check, "changed_files", lambda r, b, h: ["web/a.py", "ml/b.py", "libs/c.py"])
     monkeypatch.setattr(local_check, "commit_messages", lambda r, b, h: ["MLO01T5R-4 작업"])
     human = local_check.Target(repo, "HEAD", "feat/x", "origin/dev")

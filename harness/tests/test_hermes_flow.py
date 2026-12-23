@@ -702,7 +702,7 @@ def test_pull_harness_command_pulls_this_harness_repo_without_task_settings(tmp_
     monkeypatch.setattr(flow_cli, "refresh_soul", lambda: [])
     monkeypatch.setattr(flow_cli, "apply_setup", lambda g, record: [])
     assert flow_cli.main(["pull-harness"]) == 0
-    assert seen == {"path": flow_cli.ROOT, "branch": "main", "source": "stable"}
+    assert seen == {"path": flow_cli.ROOT, "branch": "main", "source": "main"}
 
 
 def test_pull_waits_while_a_task_is_starting_or_coding_but_not_while_waiting_for_people():

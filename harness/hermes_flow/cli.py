@@ -12,7 +12,7 @@
   python <하네스>/harness/hermes_flow/cli.py auto-pick               자동 시작할 태스크 번호(없으면 빈 출력)
   python <하네스>/harness/hermes_flow/cli.py heartbeat               생존 신호
   python <하네스>/harness/hermes_flow/cli.py watch                   담당 태스크·PR 변동을 요약과 의견으로(없으면 빈 출력)
-  python <하네스>/harness/hermes_flow/cli.py pull-harness            하네스 받기(시험을 통과한 stable을 main에 fast-forward, 코딩 중이면 미룸)
+  python <하네스>/harness/hermes_flow/cli.py pull-harness            하네스 받기(시험을 통과한 main을 fast-forward, 코딩 중이면 미룸)
   python <하네스>/harness/hermes_flow/cli.py reserve cluster --hours 0.5 --purpose "부하 시험" [--task <태스크>]
   python <하네스>/harness/hermes_flow/cli.py release cluster
   python <하네스>/harness/hermes_flow/cli.py status [<태스크>]        팀 진행 상황(태스크를 주면 그 태스크 단계)
@@ -184,11 +184,11 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-PULL_SOURCE = "stable"  # 하네스 저장소의 GitHub Actions가 시험을 통과한 main 커밋만 옮겨 두는 브랜치
+PULL_SOURCE = "main"  # 하네스 저장소의 GitHub Actions가 dev에서 시험을 통과한 커밋만 옮겨 두는 브랜치
 
 
 def pull_own_harness() -> list[str]:
-    """이 PC의 하네스 저장소(이 파일이 든 저장소)에 stable을 fast-forward로만 받는다.
+    """이 PC의 하네스 저장소(이 파일이 든 저장소)에 main을 fast-forward로만 받는다.
 
     시작하거나 코딩하는 태스크가 있으면 다음 차례로 미룬다. 설정 틀이 바뀌었으면 설치를 다시 적용하고,
     지시문(SOUL.md)을 새 틀로 다시 쓴다."""
