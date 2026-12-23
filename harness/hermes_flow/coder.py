@@ -16,7 +16,9 @@ TEST_COMMAND = "uv run --no-project --with pytest python -m pytest"
 CLAUDE_ALLOWED = ("Read", "Glob", "Grep", "Edit", "Write",
                   "Bash(uv run:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(pytest:*)",
                   "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
-                  "Bash(git add:*)", "Bash(git commit:*)", "Bash(git revert:*)", "Bash(git rev-parse:*)")
+                  "Bash(git add:*)", "Bash(git commit:*)", "Bash(git revert:*)", "Bash(git rev-parse:*)",
+                  "Bash(git ls-files:*)", "Bash(git ls-tree:*)", "Bash(git check-ignore:*)", "Bash(git cat-file:*)",
+                  "Bash(git blame:*)", "Bash(git grep:*)")
 CLAUDE_DENIED = ("Bash(git push:*)", "Bash(git commit --amend:*)", "Bash(rm -rf:*)", "Bash(git reset --hard:*)",
                  "Bash(curl:*)", "Bash(wget:*)")
 REVIEW_TOOLS = "Read,Glob,Grep,Bash"
@@ -42,7 +44,9 @@ def with_rules(prompt: str) -> str:
             f"- 테스트는 `{TEST_COMMAND} <테스트 파일>`로 돌린다. 테스트에 다른 패키지가 필요하면 "
             "`--with <패키지>`를 더 붙인다. 다른 Python을 찾지 않는다.\n"
             "- git push, PR 생성, 커밋 고쳐 쓰기(--amend), 작업 폴더 밖 파일 수정은 하지 않는다.\n"
-            "- 허락되지 않은 명령이 막히면 돌아가는 명령을 찾지 말고, 막힌 명령을 마지막 답에 적고 멈춘다.\n")
+            "- 명령은 하나씩 실행한다. `;`, `&&`, `|`로 이어 붙이면 하나만 허락되지 않아도 전체가 막힌다.\n"
+            "- 허락되지 않은 명령이 막혀도 돌아가는 명령을 찾지 않는다. 그 명령 없이 할 일을 끝낼 수 있으면 "
+            "그대로 계속하고 마지막 답에 막힌 명령을 적는다. 그 명령 없이는 할 일을 끝낼 수 없을 때만 멈춘다.\n")
 
 
 def _exe(name: str) -> str:
