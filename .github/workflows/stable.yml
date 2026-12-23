@@ -23,6 +23,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
+      - name: 시간대를 한국으로(시험이 팀 PC와 같은 시간대를 전제로 한다)
+        run: tzutil /s "Korea Standard Time"
       - name: 하네스 시험
         shell: bash
         env:
