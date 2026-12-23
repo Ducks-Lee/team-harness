@@ -1,0 +1,109 @@
+"""코딩 에이전트(Claude Code, Codex)를 비대화 모드로 부르는 부분(외부 호출: claude, codex, git).
+
+Hermes가 옵션을 스스로 지어 붙이지 않게, 실행 허락 옵션은 여기서만 정한다.
+비대화 모드에는 실행을 허락해 줄 사람이 없으므로 테스트 실행·파일 고치기·커밋만 미리 허용하고 push는 막는다.
+금지 목록은 실수를 막는 장치다. python 실행을 허용하므로 일부러 돌아가는 명령까지 막지는 못한다.
+승인 없는 push는 push 직전 검사와 승인 커밋 대조가 한 번 더 막는다.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+TEST_COMMAND = "uv run --no-project --with pytest python -m pytest"
+CLAUDE_ALLOWED = ("Read", "Glob", "Grep", "Edit", "Write",
+                  "Bash(uv run:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(pytest:*)",
+                  "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
+                  "Bash(git add:*)", "Bash(git commit:*)", "Bash(git revert:*)", "Bash(git rev-parse:*)")
+CLAUDE_DENIED = ("Bash(git push:*)", "Bash(git commit --amend:*)", "Bash(rm -rf:*)", "Bash(git reset --hard:*)",
+                 "Bash(curl:*)", "Bash(wget:*)")
+REVIEW_TOOLS = "Read,Glob,Grep,Bash"
+REVIEW_ALLOWED = ("Read", "Glob", "Grep", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
+                  "Bash(git status:*)")
+REVIEW_DENIED = ("Edit", "Write", "NotebookEdit", "Bash(git diff --output:*)", *CLAUDE_DENIED)
+OUTPUT_TAIL = 6000
+STDERR_TAIL = 800
+
+
+def with_review_rules(prompt: str) -> str:
+    """리뷰는 읽기만: 테스트와 검사는 미리 검사가 이미 돌렸다."""
+    return (f"{prompt.rstrip()}\n\n[리뷰 규칙]\n"
+            "- 바뀐 코드를 읽고 지적만 한다. 파일을 고치거나 커밋하지 않는다.\n"
+            "- 테스트와 검사는 미리 검사가 이미 돌렸으므로 명령을 실행하지 않는다. "
+            "읽기용 git 명령(diff, log, show, status)만 쓴다. 명령을 이어 붙이지 않는다.\n"
+            "- 마지막 답에 지적을 번호 목록으로 적는다. 지적이 없으면 \"지적 없음\"이라고 적는다.\n")
+
+
+def with_rules(prompt: str) -> str:
+    """에이전트에게 늘 붙이는 규칙: 테스트 실행 명령과 push 금지."""
+    return (f"{prompt.rstrip()}\n\n[실행 규칙]\n"
+            f"- 테스트는 `{TEST_COMMAND} <테스트 파일>`로 돌린다. 테스트에 다른 패키지가 필요하면 "
+            "`--with <패키지>`를 더 붙인다. 다른 Python을 찾지 않는다.\n"
+            "- git push, PR 생성, 커밋 고쳐 쓰기(--amend), 작업 폴더 밖 파일 수정은 하지 않는다.\n"
+            "- 허락되지 않은 명령이 막히면 돌아가는 명령을 찾지 말고, 막힌 명령을 마지막 답에 적고 멈춘다.\n")
+
+
+def _exe(name: str) -> str:
+    """Windows에서 npm으로 깐 명령은 .cmd라서 전체 경로로 부른다."""
+    return shutil.which(name) or name
+
+
+def claude_args(review: bool = False) -> list[str]:
+    if review:
+        return [_exe("claude"), "-p", "--permission-mode", "default", "--tools", REVIEW_TOOLS,
+                "--allowedTools", *REVIEW_ALLOWED, "--disallowedTools", *REVIEW_DENIED]
+    return [_exe("claude"), "-p", "--permission-mode", "acceptEdits", "--allowedTools", *CLAUDE_ALLOWED,
+            "--disallowedTools", *CLAUDE_DENIED]
+
+
+def codex_args(workdir: Path, git_dir: str, review: bool = False) -> list[str]:
+    if review:
+        return [_exe("codex"), "exec", "-C", str(workdir), "--sandbox", "read-only"]
+    args = [_exe("codex"), "exec", "-C", str(workdir), "--sandbox", "workspace-write"]
+    return [*args, "--add-dir", git_dir] if git_dir else args
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """시간 초과 때 에이전트가 띄운 자식 프로세스까지 끈다."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+    else:
+        proc.kill()
+
+
+def _combine(stdout: str, stderr: str) -> str:
+    """최종 답이 잘리지 않게 표준 출력 끝부분을 앞에 두고, 오류 출력은 짧게 붙인다."""
+    out = stdout.strip()[-OUTPUT_TAIL:]
+    err = stderr.strip()
+    return f"{out}\n[오류 출력 끝부분]\n{err[-STDERR_TAIL:]}" if err else out
+
+
+def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = False) -> tuple[int, str]:
+    """에이전트를 돌리고 (종료 코드, 출력 끝부분)을 돌려준다. 지시는 표준 입력으로 넘긴다."""
+    text = with_review_rules(prompt) if review else with_rules(prompt)
+    if coder == "claude":
+        args = claude_args(review)
+    elif review:
+        args = [*codex_args(workdir, "", review=True), "-"]
+    else:
+        git_dir = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=workdir,
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                 check=False).stdout.strip()
+        args = [*codex_args(workdir, git_dir), "-"]
+    try:
+        proc = subprocess.Popen(args, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    except OSError as e:
+        return 127, f"코딩 에이전트를 실행하지 못했습니다: {e}"
+    try:
+        stdout, stderr = proc.communicate(text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        return 124, f"코딩 에이전트가 {timeout}초 안에 끝나지 않아 멈췄습니다"
+    return proc.returncode, _combine(stdout, stderr)

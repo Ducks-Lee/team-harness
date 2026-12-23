@@ -947,12 +947,45 @@ def test_old_style_auto_start_still_sends_channel_notice(monkeypatch):
 
 
 
-def test_soul_gives_coding_agent_command_that_allows_tests_and_blocks_push():
+def test_pull_refreshes_installed_soul_when_template_changes(tmp_path, monkeypatch):
+    from harness.central import app
+    from harness.hermes_flow import cli, settings
+    monkeypatch.setattr(app, "pull_harness", lambda g, b: [])
+    monkeypatch.setattr(settings, "hermes_home", lambda: tmp_path)
+    monkeypatch.setattr(settings, "load_settings", lambda: make_flow([])[0].s)
+    (tmp_path / "SOUL.md").write_text("옛 지시", encoding="utf-8")
+    assert "지시문(SOUL.md)" in cli.pull_own_harness()[0]
+    assert "cli code <태스크 번호>" in (tmp_path / "SOUL.md").read_text(encoding="utf-8")
+    assert cli.pull_own_harness() == []
+
+
+def test_coding_agent_is_called_only_through_harness_command_with_fixed_permissions(tmp_path, monkeypatch):
+    from harness.hermes_flow import cli, coder
     tpl = install.SOUL_TEMPLATE.read_text(encoding="utf-8")
-    me = Member("me-login", "나", "1", "10", "me")
-    claude = install.plan_soul(tpl, me, Path("C:/h"))
-    assert "--permission-mode acceptEdits" in claude and '"Bash(python:*)"' in claude
-    assert '--disallowedTools "Bash(git push:*)"' in claude and "{CODER_CMD}" not in claude
-    assert "dangerously" not in claude
-    codex = install.plan_soul(tpl, Member("me-login", "나", "1", "10", "me", coder="codex"), Path("C:/h"))
-    assert "codex exec -C" in codex and "--sandbox workspace-write" in codex and "dangerously" not in codex
+    soul = install.plan_soul(tpl, Member("me-login", "나", "1", "10", "me"), Path("C:/h"))
+    assert "cli code <태스크 번호> --prompt-file" in soul and "{CODER_CMD}" not in soul
+    args = coder.claude_args()
+    assert Path(args[0]).stem.lower() == "claude" and args[1:4] == ["-p", "--permission-mode", "acceptEdits"] and "Bash(uv run:*)" in args
+    assert "Bash(git push:*)" in args[args.index("--disallowedTools"):] and not any("dangerously" in a for a in args)
+    assert "--add-dir" in coder.codex_args(tmp_path, "g") and "uv run --no-project" in coder.with_rules("x")
+    review = coder.claude_args(review=True)
+    assert "acceptEdits" not in review and "Edit" in review[review.index("--disallowedTools"):]
+    assert review[review.index("--tools") + 1] == "Read,Glob,Grep,Bash"
+    assert "Bash(git commit --amend:*)" in args[args.index("--disallowedTools"):]
+    assert coder._combine("답", "오류" * 2000).startswith("답") and coder._combine("답", "") == "답"
+    assert "Bash(git diff:*)" in review and "Bash(uv run:*)" not in review
+    assert "read-only" in coder.codex_args(tmp_path, "", review=True) and "명령을 실행하지 않는다" in coder.with_review_rules("x")
+    flow, _plane, _git, store = make_flow([task(1)])
+    flow.handle("T-1 시작", "1")
+    seen = {}
+    monkeypatch.setattr(coder, "run", lambda c, wd, p, t, r=False: seen.update(c=c, wd=wd, p=p, r=r) or (0, "끝"))
+    f = tmp_path / "p.txt"
+    f.write_text("테스트를 써라", encoding="utf-8")
+    out = cli.run(cli.parser().parse_args(["code", "T-1", "--prompt-file", str(f)]), flow)
+    assert seen["r"] is False
+    cli.run(cli.parser().parse_args(["code", "T-1", "--review", "--prompt-file", str(f)]), flow)
+    assert seen["r"] is True
+    assert out == ["[코딩 에이전트] 종료 코드 0", "끝"] and seen["c"] == "claude" and seen["p"] == "테스트를 써라"
+    store.data["running"]["T-1"]["phase"] = "review"
+    assert "코딩 단계가 아니라서" in cli.run(cli.parser().parse_args(["code", "T-1", "--prompt-file", str(f)]), flow)[0]
+    assert "처리 중인 태스크가 아닙니다" in cli.run(cli.parser().parse_args(["code", "T-9", "--prompt-file", str(f)]), flow)[0]

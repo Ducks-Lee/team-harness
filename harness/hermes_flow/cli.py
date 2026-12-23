@@ -87,6 +87,19 @@ def auto_run(flow: Flow, discord=None, wake=None) -> list[str]:
     return [f"▶️ **[{ref}] 자동 시작했습니다** — 진행은 스레드 <#{thread.id}>에서 합니다"]
 
 
+def run_coder(flow: Flow, ref: str, prompt: str, timeout: int, review: bool = False) -> list[str]:
+    from harness.hermes_flow import coder
+    run = flow.store.read()["running"].get(ref)
+    if not run:
+        return [f"[오류] {ref}는 이 PC에서 처리 중인 태스크가 아닙니다"]
+    if run.get("phase") != "coding":
+        from harness.hermes_flow.domain import PHASE_NAMES
+        phase = PHASE_NAMES.get(run.get("phase"), run.get("phase"))
+        return [f"[오류] {ref}는 코딩 단계가 아니라서 코딩 에이전트를 돌리지 않습니다(지금 단계: {phase})"]
+    code, out = coder.run(flow.s.member.coder, Path(run["path"]), prompt, timeout, review)
+    return [f"[코딩 에이전트] 종료 코드 {code}", out]
+
+
 def session_actor() -> str:
     """Hermes가 명령 환경에 넘겨 주면 지금 말한 사람의 ID를 쓴다(--by보다 우선, 서로 다르면 거절)."""
     return os.environ.get("HERMES_SESSION_ACTOR_ID") or os.environ.get("HERMES_SESSION_USER_ID") or ""
@@ -118,6 +131,11 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--summary-file")
     r.add_argument("--summary", default="")
     r.add_argument("--report-file", help="추천 품질을 바꾸는 태스크의 ML 품질 변경 보고서")
+    k = sub.add_parser("code", help="코딩 에이전트를 정해진 실행 허락 옵션으로 작업 폴더에서 돌린다")
+    k.add_argument("ref")
+    k.add_argument("--prompt-file", required=True)
+    k.add_argument("--timeout", type=int, default=1500, help="Hermes 터미널 제한(1800초)보다 짧게 둔다")
+    k.add_argument("--review", action="store_true", help="AI 코드 리뷰: 읽기만 하고 지적을 적는다")
     n = sub.add_parser("need-human")
     n.add_argument("ref")
     n.add_argument("--reason", required=True)
@@ -138,10 +156,27 @@ def parser() -> argparse.ArgumentParser:
 
 
 def pull_own_harness() -> list[str]:
-    """이 PC의 하네스 저장소(이 파일이 든 저장소)를 main에서 fast-forward로만 받는다. 태스크 설정은 읽지 않는다."""
+    """이 PC의 하네스 저장소(이 파일이 든 저장소)를 main에서 fast-forward로만 받고, 지시문(SOUL.md)을 새 틀로 다시 쓴다."""
     from harness.central.app import pull_harness
     from harness.central.infra import Git
-    return pull_harness(Git(ROOT), "main")
+    lines = pull_harness(Git(ROOT), "main")
+    return lines + refresh_soul()
+
+
+def refresh_soul() -> list[str]:
+    """하네스를 받은 뒤 Hermes가 읽는 지시문을 새 틀로 맞춘다. 바뀐 것이 없으면 아무것도 출력하지 않는다."""
+    from harness.hermes_flow import install
+    from harness.hermes_flow.settings import hermes_home, load_settings
+    try:
+        s = load_settings()
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        return [f"지시문을 다시 쓰지 못했습니다: {e}"]
+    target = hermes_home() / "SOUL.md"
+    body = install.plan_soul(install.SOUL_TEMPLATE.read_text(encoding="utf-8"), s.member, ROOT, s.team.base_branch)
+    if target.is_file() and target.read_text(encoding="utf-8") == body:
+        return []
+    target.write_text(body, encoding="utf-8")
+    return ["지시문(SOUL.md)을 새로 받은 하네스에 맞췄습니다. 진행 중인 스레드는 봇을 멘션해 /new를 보낸 뒤 이어 가 주세요"]
 
 
 def run(args: argparse.Namespace, flow: Flow) -> list[str]:
@@ -166,6 +201,9 @@ def run(args: argparse.Namespace, flow: Flow) -> list[str]:
         summary = Path(args.summary_file).read_text(encoding="utf-8") if args.summary_file else args.summary
         report = Path(args.report_file).read_text(encoding="utf-8") if args.report_file else ""
         return flow.ready(args.ref.upper(), summary, report)
+    if args.cmd == "code":
+        return run_coder(flow, args.ref.upper(), Path(args.prompt_file).read_text(encoding="utf-8"), args.timeout,
+                         args.review)
     if args.cmd == "need-human":
         return flow.need_human(args.ref.upper(), args.reason)
     if args.cmd == "sync":

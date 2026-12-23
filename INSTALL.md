@@ -58,11 +58,13 @@
    - ChatGPT 구독 계정: Hermes가 쓴다.
    - Claude 또는 ChatGPT 구독 계정: 코딩 에이전트(Claude Code 또는 Codex)가 쓴다.
    - Discord 계정과, 팀 Discord 서버에서 봇을 초대할 권한(서버 관리 권한이 없으면 PM에게 부탁한다).
-2. **먼저 설치할 프로그램 두 가지**
+2. **먼저 설치할 프로그램 세 가지**
    - Git for Windows: https://git-scm.com/downloads/win 에서 받아 설치한다.
    - Python 3.12 이상: https://www.python.org/downloads/ 에서 받아 설치한다. 설치 화면에서 "Add python.exe to PATH"를 켠다.
+   - uv: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`로 설치한다. 코딩 에이전트가 테스트를 `uv run --no-project --with pytest python -m pytest`로 돌린다. Hermes는 자체 Python을 쓰므로 PC의 Python에 pytest를 깔아도 Hermes 쪽에서는 보이지 않는다.
 3. **설치 확인**
-   - 새 PowerShell을 열고 `git --version`과 `python --version`이 버전을 보여 주는지 확인한다.
+   - 새 PowerShell을 열고 `git --version`, `python --version`, `uv --version`이 버전을 보여 주는지 확인한다.
+   - 이어서 `uv run --no-project --with pytest python -c 0`을 한 번 실행해 pytest를 미리 받아 둔다. Codex는 인터넷이 막힌 상태로 코딩하므로, 미리 받아 두지 않으면 테스트를 돌리지 못한다.
 
 ## 2. 팀 저장소와 하네스 저장소 받기
 
@@ -145,6 +147,7 @@ Claude Code와 Codex CLI 중 구독하고 있는 것을 하나 이상 설치한�
    - 브라우저가 열리면 ChatGPT 계정으로 승인한다. Codex CLI 로그인과는 따로 한 번 더 해야 한다.
 2. **모델 제공처를 ChatGPT 구독으로 선택**
    - `hermes model`을 실행하고 "ChatGPT or Codex Subscription"과 모델을 고른다.
+   - 목록에 `gpt-6.2-sol`이 있으면 그것을 고른다. 요금제에 따라 없을 수 있으며, 없으면 기본값(`gpt-6-sol`)을 그대로 둔다.
 3. **로그인 상태 확인**
    - `hermes auth status openai-codex`를 실행해 `logged in`이 나오는지 본다.
 
