@@ -249,3 +249,24 @@ def test_skill_upload_redacts_names_and_stops_when_disabled_mid_run(tmp_path, mo
     monkeypatch.setattr(app, "collect", collect_then_disable)
     assert app.run_collect(base, None, hermes_home=home)[0] == 0
     assert not list(archive.glob("kim/hermes-skills-*.json"))
+
+
+def test_scheduler_reads_console_output_in_utf8_mode():
+    """Python UTF-8 모드에서도 schtasks 출력(콘솔 코드 페이지)을 읽어 오류 없이 결과를 돌려준다."""
+    import subprocess
+    import sys
+
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("Windows 작업 스케줄러 전용")
+    code = ("import sys;sys.path.insert(0, sys.argv[1]);"
+            "from harness.team_context.scheduler import WindowsScheduler;"
+            "ok, text = WindowsScheduler()._run(['/Query', '/TN', 'team-context-no-such-task']);"
+            "print(ok, bool(text))")
+    from pathlib import Path
+    root = str(Path(__file__).resolve().parents[2])
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", code, root], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=60, check=False)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "False True"

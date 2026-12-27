@@ -18,10 +18,13 @@ def python_for_task() -> str:
 class WindowsScheduler:
     def _run(self, args: list[str]) -> tuple[bool, str]:
         try:
-            out = subprocess.run(["schtasks", *args], capture_output=True, text=True, timeout=60, check=False)
+            # schtasks는 콘솔 코드 페이지(한국어 Windows는 cp949)로 출력한다. Python UTF-8 모드에서 기본 해석에
+            # 맡기면 출력을 읽지 못해 stdout이 None이 되므로, 코드 페이지를 정하고 못 읽는 글자는 바꿔 넣는다.
+            out = subprocess.run(["schtasks", *args], capture_output=True, text=True, timeout=60, check=False,
+                                 encoding="oem" if sys.platform == "win32" else None, errors="replace")
         except (OSError, subprocess.TimeoutExpired) as err:
             return False, str(err)
-        return out.returncode == 0, (out.stdout + out.stderr).strip()
+        return out.returncode == 0, ((out.stdout or "") + (out.stderr or "")).strip()
 
     def register(self, at: str, command: list[str]) -> tuple[bool, str]:
         if sys.platform != "win32":
