@@ -100,29 +100,51 @@ def test_nudge_lines_facts_only_and_once_a_day():
 
 # ---- 사전 점검 ----
 
-def test_machine_problems_flag_missing_sections_and_too_many_criteria():
-    ok = d.Item("1", "T-1", "a", description_html=task_html(목표=["x"], 완료_기준=["c1 확인: pytest"],
-                                                            검토자=["kim"]))
-    assert d.machine_problems(ok) == []
-    bad = d.Item("2", "T-2", "b", description_html=task_html(완료_기준=["1", "2", "3", "4"], 확인_방법=["a"]))
-    probs = d.machine_problems(bad)
-    assert "'목표' 칸이 없거나 비었습니다" in probs and "'검토자' 칸이 없거나 비었습니다" in probs
-    assert "완료 기준이 4줄입니다(3줄 이하로 씁니다)" in probs
-    assert any("수가 다릅니다" in p for p in probs)
+TEAM_TASK = ('<p>[FR-REC-06]</p><p><strong>완료 기준</strong></p><ul>'
+             '<li><p>평가 결과가 있다. 확인: 지표 표</p></li>'
+             '<li><p>12월 데이터를 학습에 쓰지 않았다. 확인: 데이터 구간 기록</p></li></ul>'
+             '<p>SP 0.75(6시간)</p>')
 
 
-def test_changed_tasks_uses_description_hash_and_skips_records():
-    a = d.Item("1", "T-1", "a", "started", description_html="<p>x</p>")
+def test_machine_problems_accept_team_template():
+    """요구사항 번호 + 완료 기준 목록(줄마다 확인:) + SP 한 줄. 목표·검토자 칸은 없다."""
+    t = d.Item("1", "T-1", "[7주-ML-01] 평가", description_html=TEAM_TASK)
+    assert d.machine_problems(t) == []
+    sections = d.parse_sections(TEAM_TASK)
+    assert len(sections.get("완료 기준")) == 2  # SP 줄은 완료 기준이 아니다
+    sp_first = d.parse_sections("<h2>완료 기준</h2><p>- SP 1 화면에 표시된다. 확인: 화면</p><p>SP 1(8시간)</p>")
+    assert sp_first.get("완료 기준") == ["SP 1 화면에 표시된다. 확인: 화면"]  # 작업량 표기만인 줄만 뺀다
+
+
+def test_machine_problems_do_not_limit_criteria_count():
+    many = d.Item("1", "T-1", "a", description_html=task_html(완료_기준=[f"c{i} 확인: v{i}" for i in range(8)]))
+    assert d.machine_problems(many) == []
+
+
+def test_machine_problems_flag_missing_checks():
+    no_check = d.Item("1", "T-1", "a", description_html=task_html(완료_기준=["c1 확인: pytest", "c2"]))
+    assert d.machine_problems(no_check) == ["확인 방법이 비었습니다"]
+    mismatch = d.Item("2", "T-2", "b", description_html=task_html(완료_기준=["1", "2"], 확인_방법=["a"]))
+    assert any("수가 다릅니다" in p for p in d.machine_problems(mismatch))
+    empty = d.Item("3", "T-3", "c", description_html="<p>설명만 있음</p>")
+    assert d.machine_problems(empty) == ["완료 기준이 비었습니다"]
+
+
+def test_changed_tasks_only_when_checked_content_changes():
+    a = d.Item("1", "T-1", "a", "started", description_html=TEAM_TASK)
     b = d.Item("2", "T-2", "[예약] 클러스터", "started")
     c = d.Item("3", "T-3", "c", "completed")
     assert d.changed_tasks([a, b, c], {}) == [a]
-    assert d.changed_tasks([a], {"1": d.description_hash(a)}) == []
+    seen = {"1": d.check_hash(a)}
+    retitled = d.Item("1", "T-1", "새 제목", "started",
+                      description_html=TEAM_TASK.replace("SP 0.75(6시간)", "SP 1(8시간)").replace("REC-06", "REC-07"))
+    assert d.changed_tasks([retitled], seen) == []
+    edited = d.Item("1", "T-1", "a", "started", description_html=TEAM_TASK.replace("확인: 지표 표", "확인: 지표 표와 체크섬"))
+    assert d.changed_tasks([edited], seen) == [edited]
 
 
 def test_precheck_block_shows_criteria_and_checks():
-    t = d.Item("1", "T-1", "기능",
-               description_html=task_html(목표=["x"], 완료_기준=["응답이 200"], 확인_방법=["pytest a"],
-                                                              검토자=["kim"]))
+    t = d.Item("1", "T-1", "기능", description_html=task_html(완료_기준=["응답이 200"], 확인_방법=["pytest a"]))
     assert d.precheck_block(t) == ["### T-1 기능", "기계 판정: 문제 없음", "완료 기준:", "- 응답이 200",
                                    "확인 방법:", "- pytest a"]
     empty = d.precheck_block(d.Item("2", "T-2", "빈 것"))
@@ -141,7 +163,7 @@ def test_draft_from_row_fills_template_and_maps_names():
     assert x["name"] == "[7주-백엔드-01] 추천 API 응답 캐시"
     assert x["assignee"] == "u-oh" and x["target_date"] == "2026-12-28" and x["priority"] == "high"
     assert x["sections"]["선행 태스크"] == ["MLO-304", "6주-ML-02"]
-    assert x["sections"]["확인 방법"] == [] and x["sections"]["검토자"] == []
+    assert list(x["sections"]) == ["완료 기준", "선행 태스크"]
 
 
 def test_pick_rows_skips_existing_and_filters():
@@ -171,7 +193,8 @@ def test_draft_lines_and_html():
     assert "(오재석(팀 설정에 없는 이름), 마감 12-28)" in lines[1]
     assert lines[-1] == "등록하려면 기획자가 '묶음 1222-abcdef 등록'이라고 답해 주세요."
     h = d.draft_html(x["sections"])
-    assert h.startswith("<h2>목표</h2><p>- 추천 API 응답 캐시</p><h2>완료 기준</h2>")
+    assert h.startswith("<h2>완료 기준</h2><p>- 같은 요청 두 번째 응답 50ms 이하</p><h2>선행 태스크</h2>")
+    assert "목표" not in h and "검토자" not in h
     assert d.draft_lines("x", []) == []
 
 

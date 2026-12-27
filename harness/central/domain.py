@@ -22,9 +22,9 @@ from harness.hermes_flow.domain import (
 from harness.rules_notify import is_rule_file
 
 FINISHED_GROUPS = ("completed", "cancelled")
-REQUIRED_SECTIONS = ("목표", "완료 기준", "검토자")
-TEMPLATE_ORDER = ("목표", "완료 기준", "확인 방법", "고칠 폴더", "검토자", "선행 태스크")
-MAX_CRITERIA = 3
+# 팀 태스크 틀: 첫 줄 요구사항 번호, "완료 기준" 목록(줄마다 "확인: …"), 작업량(SP) 한 줄.
+# 목표는 태스크 제목이 대신하고, 검토자는 PR을 올릴 때 정한다. 완료 기준 줄 수는 제한하지 않는다.
+TEMPLATE_ORDER = ("완료 기준", "선행 태스크")
 MAX_DRAFTS = 20
 MAX_DIFF_LINES = 15
 PRIORITY_WORDS = {"긴급": "urgent", "높음": "high", "보통": "medium", "중간": "medium", "낮음": "low"}
@@ -213,26 +213,26 @@ PRECHECK_INSTRUCTION = (
     "지시: 아래 태스크마다 완료 기준을 단위 테스트나 명령 하나로 확인할 수 있는지 판단한다. "
     "기계 판정의 문제와 네가 찾은 문제(확인할 값이 없음, 사람 판단이 필요함, 여러 일을 한 줄에 묶음)를 "
     "태스크 번호마다 한두 줄로 적는다. 고칠 문장을 제안하되 담당·일정·범위 변경은 제안하지 않는다. "
+    "팀 태스크 틀은 첫 줄 요구사항 번호, '완료 기준' 목록(줄마다 '확인: …'), 작업량(SP) 한 줄이다. "
+    "목표·검토자 칸이 없는 것과 완료 기준 줄 수는 문제로 삼지 않는다. "
     "Plane이나 파일을 고치지 않는다. 답은 기획자에게 보내는 글이므로 존댓말(합니다체)로 쓴다. "
     "모든 태스크에 문제가 없으면 [SILENT]만 답한다.")
 
 
-def description_hash(item: Item) -> str:
-    return hashlib.sha256((item.name + "\n" + (item.description_html or "")).encode("utf-8")).hexdigest()[:16]
+def check_hash(item: Item) -> str:
+    """점검하는 내용(완료 기준, 확인 방법)과 기계 판정만으로 만든 값. 제목·작업량·다른 줄을 고쳐도 바뀌지 않는다."""
+    sections = parse_sections(item.description_html)
+    body = json.dumps([sections.get("완료 기준"), sections.get("확인 방법"), machine_problems(item)],
+                      ensure_ascii=False)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
 def changed_tasks(items: list[Item], seen: dict[str, str]) -> list[Item]:
-    return [t for t in items if not t.shared_record and not t.finished and seen.get(t.id) != description_hash(t)]
+    return [t for t in items if not t.shared_record and not t.finished and seen.get(t.id) != check_hash(t)]
 
 
 def machine_problems(item: Item) -> list[str]:
-    sections = parse_sections(item.description_html)
-    problems = [f"'{name}' 칸이 없거나 비었습니다" for name in REQUIRED_SECTIONS if not sections.get(name)]
-    criteria = sections.get("완료 기준")
-    if len(criteria) > MAX_CRITERIA:
-        problems.append(f"완료 기준이 {len(criteria)}줄입니다({MAX_CRITERIA}줄 이하로 씁니다)")
-    problems += [p for p in template_problems(sections) if p != "완료 기준이 비었습니다"]
-    return problems
+    return template_problems(parse_sections(item.description_html))
 
 
 def precheck_block(item: Item) -> list[str]:
@@ -268,15 +268,11 @@ def _cell(row: dict, key: str) -> str:
 
 
 def draft_from_row(row: dict, members_by_name: dict[str, str], code_refs: dict[str, str]) -> dict:
-    """WBS 한 줄 → 태스크 초안. 확인 방법·고칠 폴더·검토자는 비워 두고 기획자가 채운다."""
+    """WBS 한 줄 → 태스크 초안. 완료 기준 줄마다 붙일 "확인: …"은 기획자가 채운다."""
     code = _cell(row, "번호")
     prereq = [p.strip() for p in re.split(r"[,，]", _cell(row, "선행 작업")) if p.strip()]
     sections = {
-        "목표": [_cell(row, "작업명")],
         "완료 기준": [_cell(row, "결과물·완료 기준")] if _cell(row, "결과물·완료 기준") else [],
-        "확인 방법": [],
-        "고칠 폴더": [],
-        "검토자": [],
         "선행 태스크": [code_refs.get(p, p) for p in prereq],
     }
     owner = _cell(row, "담당")
@@ -326,7 +322,8 @@ def draft_lines(bid: str, drafts: list[dict]) -> list[str]:
         lines.append(f"- {x['name']} ({owner}{due})")
         crit = x["sections"]["완료 기준"]
         lines.append(f"  완료 기준: {crit[0] if crit else '(비었음)'}")
-    lines.append("확인 방법·고칠 폴더·검토자는 비어 있습니다. Plane에 등록한 뒤 채워 주세요.")
+    lines.append("요구사항 번호, 완료 기준 줄마다 확인할 값('확인: …'), 작업량(SP) 줄이 비어 있습니다. "
+                 "Plane에 등록한 뒤 채워 주세요.")
     lines.append(f"등록하려면 기획자가 '묶음 {bid} 등록'이라고 답해 주세요.")
     return lines
 
@@ -398,7 +395,7 @@ def register_lines(bid: str, r: Registered, drafts: list[dict], known: dict[str,
     if links:
         lines.append("Plane에서 선행 관계로 연결해 주세요(연결 전에는 Hermes가 시작하지 않습니다): " + "; ".join(links))
     if refs:
-        lines.append("확인 방법·고칠 폴더·검토자를 채워 주세요.")
+        lines.append("요구사항 번호, 완료 기준 줄마다 확인할 값('확인: …'), 작업량(SP) 줄을 채워 주세요.")
     return lines
 
 

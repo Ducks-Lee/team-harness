@@ -79,6 +79,8 @@ class Sections:
 _BLOCK_END = re.compile(r"</(p|li|h[1-6]|div|pre|tr)>|<br\s*/?>", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]+>")
 _ITEM_MARK = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s*")
+# 팀 태스크는 완료 기준 목록 밑에 "SP 0.75(6시간)" 같은 작업량 줄을 둔다. 어느 절의 항목도 아니다.
+_STORY_POINT = re.compile(r"^SP\s*\d+(?:\.\d+)?\s*(?:\([^)]*\))?$")  # 줄 전체가 작업량 표기일 때만
 
 
 def html_to_lines(text: str) -> list[str]:
@@ -91,14 +93,14 @@ def parse_sections(description_html: str) -> Sections:
     found: dict[str, list[str]] = {}
     current = None
     for line in html_to_lines(description_html):
-        title = line.lstrip("#").strip().rstrip(":").strip()
+        title = line.lstrip("#").strip().strip("*").strip().rstrip(":").strip()
         if title in SECTIONS:
             current = title
             found.setdefault(current, [])
             continue
         if current:
             item = _ITEM_MARK.sub("", line).strip()
-            if item and not item.startswith("<!--"):
+            if item and not item.startswith("<!--") and not _STORY_POINT.match(item):
                 found[current].append(item)
     return Sections(found)
 

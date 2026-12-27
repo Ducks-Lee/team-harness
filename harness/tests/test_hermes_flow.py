@@ -1219,3 +1219,11 @@ def test_watch_summary_runs_ai_without_tools_and_falls_back(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 1, "", "로그인 만료"))
     out = cli.summarize("나", ["- 바뀐 것"])
     assert "그대로 보냅니다" in out[0] and "- 바뀐 것" in out and "로그인 만료" in out[-1]
+
+
+def test_task_template_file_passes_template_check():
+    """틀 파일(마크다운 굵은 글씨 제목, 작업량 줄)이 그대로 점검을 통과한다."""
+    text = (Path(__file__).resolve().parents[1] / "templates" / "task.md").read_text(encoding="utf-8")
+    sections = d.parse_sections(text)
+    assert sections.get("완료 기준") == ["… 결과가 있다. 확인: …"]
+    assert d.template_problems(sections) == []

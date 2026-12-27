@@ -140,6 +140,20 @@ def test_precheck_first_run_silent_then_reports_changes(tmp_path):
     assert c.precheck() == []
 
 
+def test_precheck_rebaselines_old_record_silently(tmp_path):
+    """예전 기록(설명 전체로 만든 값)만 있으면 열린 태스크를 모두 다시 알리지 않고 조용히 새로 적는다."""
+    t1 = d.Item("1", "T-1", "기존", "started", description_html="<h2>완료 기준</h2><p>- 응답 200</p>")
+    plane = FakePlane([t1])
+    c = central(tmp_path, plane)
+    with c.file("precheck").editing() as rec:
+        rec["seen"] = {"1": "old-hash"}
+    assert c.precheck() == []
+    with c.file("precheck").editing() as rec:
+        assert "seen" not in rec and "1" in rec["checked"]
+    plane.items = [d.Item("1", "T-1", "제목만 바꿈", "started", description_html=t1.description_html)]
+    assert c.precheck() == []
+
+
 # ---- WBS 초안과 등록 ----
 
 ROWS = [{"번호": "7주-백엔드-01", "작업명": "응답 캐시", "담당": "오재석", "주차": "7", "마감일": date(2026, 12, 28),

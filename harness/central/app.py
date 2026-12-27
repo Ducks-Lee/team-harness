@@ -102,11 +102,13 @@ class Central:
         """새로 생기거나 바뀐 태스크를 에이전트가 읽을 형식으로 낸다. 처음 실행은 지금 상태만 적고 조용히 끝난다."""
         items = self.plane.all_items()
         with self.file("precheck").editing() as rec:
-            first = "seen" not in rec
-            seen = rec.setdefault("seen", {})
+            # 예전 기록("seen")은 설명 전체로 만든 값이라 비교할 수 없다. 새 기록이 없으면 처음 실행처럼 조용히 다시 적는다.
+            rec.pop("seen", None)
+            first = "checked" not in rec
+            seen = rec.setdefault("checked", {})
             changed = d.changed_tasks(items, seen)
             for t in changed:
-                seen[t.id] = d.description_hash(t)
+                seen[t.id] = d.check_hash(t)
             live = {t.id for t in items}
             for gone in [k for k in seen if k not in live]:
                 del seen[gone]
