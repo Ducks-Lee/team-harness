@@ -264,3 +264,8 @@ def test_knowledge_skill_format():
     assert text.startswith("---\nname: team-rules\n")
     assert text.index("## harness/AGENTS.md") < text.index("## harness/context.md")
     assert "(dev ddddddd)" in text
+
+
+def test_precheck_instruction_asks_for_task_title_not_only_number():
+    """알림을 읽는 사람이 번호만 보고는 어느 태스크인지 모르므로 번호와 제목을 함께 쓰게 한다."""
+    assert "번호와 제목" in d.PRECHECK_INSTRUCTION and "번호만 쓰지 않는다" in d.PRECHECK_INSTRUCTION
