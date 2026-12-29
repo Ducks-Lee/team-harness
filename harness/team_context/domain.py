@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from datetime import UTC, datetime
 
 from harness.team_context.jsjson import JSParseError, js_number, parse, to_units
 
 SOURCES = ("claude", "codex")
-SCOPE_TEAM_REPO = "team-repo"  # 같은 팀 저장소의 작업 트리·사본까지 모으는 범위. 이 범위로 동의해 켜면 설정에 남는다
+SCOPE_TEAM_REPO_V1 = "team-repo"  # 같은 팀 저장소의 작업 트리·사본까지 모으는 범위(예전 문구로 동의한 PC)
+SCOPE_TEAM_REPO = "team-repo-2"  # 위에 더해 추가 구독 계정 폴더와 Hermes와 나눈 대화까지. 지금 켜는 명령이 남기는 값
+WIDE_SCOPES = (SCOPE_TEAM_REPO_V1, SCOPE_TEAM_REPO)
 _NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")
 _NOT_SAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -82,6 +85,56 @@ def claude_cwd(head: str) -> str | None:
         if isinstance(o, dict) and isinstance(o.get("cwd"), str) and o["cwd"]:
             return o["cwd"]
     return None
+
+
+# ---- 추가 계정 폴더, Hermes 대화 ----
+
+HERMES_HUMAN_SOURCES = ("discord",)  # 사람이 Discord에서 Hermes와 나눈 세션. 예약 작업(cron)·한 번 실행(oneshot)은 뺀다
+HERMES_TOOL_TEXT = 4000  # 도구 결과(파일 내용 등)는 앞부분만 남긴다
+
+
+def account_tag(folder_name: str) -> str:
+    """추가 계정 폴더 이름(.codex-2)을 보관 이름 앞붙이(codex-2)로."""
+    return safe_name(str(folder_name).lstrip("."))
+
+
+def tagged_id(tag: str, session_id):
+    """추가 계정 대화는 세션 번호 앞에 계정 이름을 붙인다. 기본 계정은 그대로 둔다(예전 보관 경로와 같게)."""
+    return f"{tag}_{js_string(session_id)}" if tag else session_id
+
+
+def _unpack(value):
+    """JSON 글이면 풀어 객체로 둔다. 보관할 때 키 이름 규칙(cookie, user_id 등)으로도 가려지게 하기 위해서다."""
+    if isinstance(value, str) and value[:1] in "[{":
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _clip_tool(value):
+    """도구 결과는 글 칸만 앞부분으로 줄이고, 종료 코드 같은 칸은 그대로 둔다."""
+    if isinstance(value, str):
+        return value if len(value) <= HERMES_TOOL_TEXT else value[:HERMES_TOOL_TEXT] + "…"
+    if isinstance(value, dict):
+        return {k: _clip_tool(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clip_tool(v) for v in value[:50]]
+    return value
+
+
+def hermes_jsonl(messages) -> str:
+    """Hermes 대화 메시지(state.db messages 줄)를 한 줄에 하나씩 쓴 글로. 도구 결과는 글 칸마다 앞부분만 남긴다."""
+    lines = []
+    for m in messages:
+        content = _unpack(m.get("content"))
+        if m.get("role") == "tool":
+            content = _clip_tool(content)
+        row = {"type": "hermes", "role": m.get("role"), "content": content, "tool_name": m.get("tool_name"),
+               "tool_calls": _unpack(m.get("tool_calls")), "timestamp": m.get("timestamp")}
+        lines.append(json.dumps({k: v for k, v in row.items() if v is not None}, ensure_ascii=False))
+    return "\n".join(lines)
 
 
 def is_idle(mtime_ms: float, now_ms: float, min_idle_minutes: float) -> bool:
@@ -184,10 +237,13 @@ def consent_text(member: str, repo_paths, archive_dir: str, min_idle: int, at: s
     return f"""대화 기록 수집을 켜기 전에 아래를 읽는다.
 
 1. 모으는 것
-   - 이 PC의 Claude Code 대화(~/.claude/projects)와 Codex 대화(~/.codex/sessions) 가운데,
+   - 이 PC의 Claude Code 대화(~/.claude/projects)와 Codex 대화(~/.codex/sessions), 그리고 한도 때 이어 쓰는
+     추가 구독 계정 폴더(~/.claude-2/projects, ~/.codex-2/sessions처럼 이름 뒤에 '-'를 붙인 폴더)의 대화 가운데,
      작업 폴더가 아래 폴더 안인 대화와, 작업 폴더의 원격 저장소 주소가 아래 폴더의 주소와 같은 대화
      (같은 팀 저장소의 작업 트리, 다른 위치에 받은 사본)만 모은다. 다른 프로젝트의 대화는 모으지 않는다.
 {paths}
+   - 이 PC의 Hermes(Discord 봇)와 Discord에서 나눈 대화도 모은다. 예약 작업이 혼자 돌린 대화는 모으지 않는다.
+     도구 결과(읽은 파일 내용 등)는 앞부분만 남긴다.
    - 마지막 수정 뒤 {min_idle}분이 지난 대화만 모은다.
    - Hermes 태스크 흐름의 태스크 번호와 단계(시작 중, 사람 필요 등)도 함께 올린다.
    - Hermes가 스스로 고친 스킬 파일의 수정 전후 차이도 함께 올린다.

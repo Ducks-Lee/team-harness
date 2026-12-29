@@ -226,9 +226,9 @@ class Central:
     def _digest_units(self, f: dg.ArchiveFile, text: str, before: dict, skill_ids: set) -> list[dict]:
         """기록 파일 하나를 묶음 목록으로. 묶음마다 처리했을 때 남길 기록(seen, skill_id)을 붙인다."""
         entry = {"sha": f.sha, "lines": len(text.splitlines()), "head": dg.head_hash(text, len(text.splitlines()))}
-        if f.kind in ("claude", "codex"):
+        if f.kind in dg.SESSION_KINDS:
             part = dg.new_part(text, int(before.get("lines") or 0), str(before.get("head") or ""))
-            s = (dg.summarize_claude if f.kind == "claude" else dg.summarize_codex)(part)
+            s = dg.SUMMARIZERS[f.kind](part)
             block = [] if s.empty() else dg.session_block(f, s)
             counts = {"sessions": 1, "precheck": s.precheck, "no_verify": s.no_verify} if block else {}
             return [{"rel": f.rel, "entry": entry, "block": block, "counts": counts}]

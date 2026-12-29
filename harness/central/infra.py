@@ -240,7 +240,7 @@ def to_pr(x: dict) -> PullRequest:
 # ---- 대화 기록 보관 폴더 ----
 
 class Archive:
-    """팀원 PC가 올린 기록을 읽기만 한다. 팀원 폴더 바로 아래 파일과 claude/, codex/ 아래 대화 파일만 본다."""
+    """팀원 PC가 올린 기록을 읽기만 한다. 팀원 폴더 바로 아래 파일과 claude/, codex/, hermes/ 아래 대화 파일만 본다."""
 
     def __init__(self, root: Path):
         self.root = root
@@ -250,7 +250,8 @@ class Archive:
             raise FileNotFoundError(f"보관 폴더가 없습니다: {self.root}. Nextcloud 동기화를 확인해 주세요")
         out = []
         for member in sorted(p for p in self.root.iterdir() if p.is_dir()):
-            paths = [*member.glob("hermes-*.json"), *member.glob("claude/*.jsonl"), *member.glob("codex/*.jsonl")]
+            paths = [*member.glob("hermes-*.json"), *member.glob("claude/*.jsonl"), *member.glob("codex/*.jsonl"),
+                     *member.glob("hermes/*.jsonl")]
             for path in sorted(paths):
                 data = path.read_bytes()
                 out.append(ArchiveFile(path.relative_to(self.root).as_posix(), hashlib.sha256(data).hexdigest(),

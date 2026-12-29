@@ -38,8 +38,10 @@ def hostname() -> str:
 
 # ---- 모으기 ----
 
-def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = None, keep_going=None) -> dict:
-    """Node판 collect와 같은 순서와 결과. cfg: member, repoPaths, archiveDir, claudeProjectsDir, codexSessionsDir, minIdleMinutes."""
+def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = None, keep_going=None,
+            hermes_home: Path | None = None) -> dict:
+    """Node판 collect와 같은 순서와 결과. cfg: member, repoPaths, archiveDir, claudeProjectsDir, codexSessionsDir, minIdleMinutes.
+    팀 저장소 범위(scope)로 동의한 설정이면 추가 구독 계정 폴더의 대화와 Hermes와 나눈 대화도 모은다."""
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     host = host or hostname()
     repos = cfg["repoPaths"]
@@ -47,7 +49,8 @@ def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = N
     codex_root = Path(cfg.get("codexSessionsDir") or Path.home() / ".codex" / "sessions")
     # 설정한 폴더 밖이어도 원격 주소가 팀 저장소면 모은다(작업 트리, 다른 위치에 받은 사본).
     # 이 범위로 동의한 설정(scope)에서만 넓힌다. 예전 동의로 켠 PC는 설정한 폴더 안만 모은다.
-    wide = cfg.get("scope") == d.SCOPE_TEAM_REPO
+    wide = cfg.get("scope") in d.WIDE_SCOPES
+    more = cfg.get("scope") == d.SCOPE_TEAM_REPO  # 추가 계정 폴더와 Hermes 대화는 지금 문구로 동의한 PC만
     urls = [u for u in (fs.remote_url(p) for p in repos) if u] if wide else []
     remote_of: dict[str, str | None] = {}
 
@@ -64,24 +67,30 @@ def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = N
             remote_of[cwd] = fs.remote_url(cwd)
         return d.is_team_repo_url(remote_of[cwd], urls)
 
+    # 기본 계정 폴더와, 넓은 범위면 추가 구독 계정 폴더(홈의 .claude-2·.codex-2 등). 추가 계정 대화는 세션 번호 앞에
+    # 계정 폴더 이름을 붙여 보관한다(기본 계정 폴더를 복사해 만든 계정에서 같은 번호가 나와도 서로 덮어쓰지 않게).
+    home = Path(cfg.get("homeDir") or Path.home())
+    claude_roots = [(claude_root, "")]
+    codex_roots = [(codex_root, "")]
+    if more:
+        claude_roots += [(home / n / "projects", d.account_tag(n)) for n in fs.account_folders(home, ".claude")]
+        codex_roots += [(home / n / "sessions", d.account_tag(n)) for n in fs.account_folders(home, ".codex")]
+
     candidates = []
-    for folder in fs.list_dirs(claude_root):
-        sessions = fs.list_jsonl(claude_root / folder)
-        if not d.is_project_claude_folder(folder, repos):  # 폴더 이름은 후보 찾기에만 쓴다
-            if not urls:
-                continue
-            # 이름이 맞지 않는 폴더는 작업 폴더가 처음 보이는 대화로 판정한다(폴더 하나는 작업 폴더 하나다).
-            first = next((c for f in sessions if (c := d.claude_cwd(fs.read_head(f["path"])))), None)
-            if not team_cwd(first):
-                continue
-        for f in sessions:
-            if team_cwd(d.claude_cwd(fs.read_head(f["path"]))):
-                candidates.append({**f, "source": "claude", "session_id": f["name"][: -len(".jsonl")]})
-    for f in fs.walk_codex(codex_root):
-        meta = d.parse_codex_meta(fs.first_line(f["path"]))
-        if meta and team_cwd(meta["cwd"], meta.get("repo_url")):
-            sid = meta["id"] if meta["id"] is not None else f["name"][: -len(".jsonl")]
-            candidates.append({**f, "source": "codex", "session_id": sid})
+    for root, tag in claude_roots:
+        _claude_candidates(fs, root, tag, repos, urls, team_cwd, candidates)
+    for root, tag in codex_roots:
+        for f in fs.walk_codex(root):
+            meta = d.parse_codex_meta(fs.first_line(f["path"]))
+            if meta and team_cwd(meta["cwd"], meta.get("repo_url")):
+                sid = meta["id"] if meta["id"] is not None else f["name"][: -len(".jsonl")]
+                candidates.append({**f, "source": "codex", "session_id": d.tagged_id(tag, sid)})
+    if more and hermes_home is not None:
+        # Hermes와 담당자가 Discord에서 나눈 대화. 예약 작업이 돌린 세션은 빼고, 읽기 전용으로 연다.
+        db = hermes_home / "state.db"
+        for h in fs.hermes_sessions(db, d.HERMES_HUMAN_SOURCES):
+            candidates.append({"mtime_ms": h["mtime_ms"], "source": "hermes", "session_id": h["id"],
+                               "load": lambda sid=h["id"]: _hermes_text(fs, db, sid)})
 
     archive = Path(cfg["archiveDir"])
     manifest_path = archive / d.safe_name(cfg["member"]) / d.manifest_name(host)
@@ -96,7 +105,11 @@ def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = N
             result["stopped"] = True
             break
         rel = d.archive_path(cfg["member"], c["source"], c["session_id"])
-        redacted = redact_jsonl(fs.read_text(c["path"]))
+        raw = c["load"]() if "load" in c else fs.read_text(c["path"])
+        if raw is None:  # 읽지 못했으면(봇이 쓰는 중이라 잠김 등) 보관본을 빈 글로 덮어쓰지 않고 다음에 다시 본다
+            result["skipped"] += 1
+            continue
+        redacted = redact_jsonl(raw)
         digest = fs.sha256(redacted)
         kind = d.classify(manifest["sessions"].get(rel), digest)
         if kind == "skip":
@@ -108,6 +121,26 @@ def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = N
         result[kind] += 1
         fs.write_json(manifest_path, manifest)  # 하나씩 저장해 중간에 멈춰도 파일과 목록이 어긋나지 않게 한다
     return result
+
+
+def _hermes_text(fs, db: Path, session_id: str) -> str | None:
+    messages = fs.hermes_messages(db, session_id)
+    return d.hermes_jsonl(messages) if messages else None
+
+
+def _claude_candidates(fs, root: Path, tag: str, repos, urls, team_cwd, out: list) -> None:
+    for folder in fs.list_dirs(root):
+        sessions = fs.list_jsonl(root / folder)
+        if not d.is_project_claude_folder(folder, repos):  # 폴더 이름은 후보 찾기에만 쓴다
+            if not urls:
+                continue
+            # 이름이 맞지 않는 폴더는 작업 폴더가 처음 보이는 대화로 판정한다(폴더 하나는 작업 폴더 하나다).
+            first = next((c for f in sessions if (c := d.claude_cwd(fs.read_head(f["path"])))), None)
+            if not team_cwd(first):
+                continue
+        for f in sessions:
+            if team_cwd(d.claude_cwd(fs.read_head(f["path"]))):
+                out.append({**f, "source": "claude", "session_id": d.tagged_id(tag, f["name"][: -len(".jsonl")])})
 
 
 def write_hermes_snapshot(cfg: dict, state_path: Path, now_ms: int, host: str, fs=files) -> bool:
@@ -168,7 +201,8 @@ def run_collect(base: Path, hermes_state: Path | None, fs=files, now_ms: int | N
     try:
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         host = hostname()
-        result = collect(cfg, fs, now_ms, host, keep_going=lambda: bool(load_config(base).get("enabled")))
+        result = collect(cfg, fs, now_ms, host, keep_going=lambda: bool(load_config(base).get("enabled")),
+                         hermes_home=hermes_home)
         snap = write_hermes_snapshot(cfg, hermes_state, now_ms, host, fs) if hermes_state else False
         still_on = bool(load_config(base).get("enabled"))  # 모으는 도중에 껐으면 올리지 않는다
         skills = write_skill_changes(cfg, hermes_home, now_ms, host, fs) if hermes_home and still_on else 0

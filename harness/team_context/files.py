@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sqlite3
 import subprocess
 import time
 from datetime import UTC, datetime
@@ -39,6 +40,53 @@ def remote_url(folder) -> str | None:
     if out.returncode != 0:
         return None
     return out.stdout.strip() or None
+
+
+def account_folders(home: Path, base: str) -> list[str]:
+    """홈 폴더의 추가 구독 계정 폴더 이름(.codex-2처럼 기본 폴더 이름 뒤에 '-'), 이름 순."""
+    try:
+        return sorted(e.name for e in os.scandir(home) if e.is_dir(follow_symlinks=False) and e.name.startswith(base + "-"))
+    except OSError:
+        return []
+
+
+def _hermes_db(db: Path):
+    """Hermes state.db를 읽기 전용으로 연다(쓰지도, 잠그지도 않는다)."""
+    return sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+
+
+def hermes_sessions(db: Path, sources) -> list[dict]:
+    """지정한 출처의 Hermes 세션 목록: 번호, 출처, 마지막 활동 시각(ms). 파일이 없거나 형식이 다르면 빈 목록."""
+    if not db.is_file() or not sources:
+        return []
+    marks = ",".join("?" * len(sources))
+    try:
+        con = _hermes_db(db)
+        try:
+            rows = con.execute(
+                f"select s.id, s.source, max(coalesce(s.last_activity_at, 0), coalesce(max(m.timestamp), 0), "
+                f"coalesce(s.started_at, 0)) from sessions s left join messages m on m.session_id = s.id "
+                f"where s.source in ({marks}) group by s.id", tuple(sources)).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    return [{"id": r[0], "source": r[1], "mtime_ms": float(r[2] or 0) * 1000} for r in rows]
+
+
+def hermes_messages(db: Path, session_id: str) -> list[dict] | None:
+    """한 세션의 메시지(되감아 지운 것은 빼고) 순서대로. 읽지 못하면 None(빈 대화와 구별한다)."""
+    try:
+        con = _hermes_db(db)
+        try:
+            cur = con.execute("select role, content, tool_name, tool_calls, timestamp from messages "
+                              "where session_id = ? and coalesce(active, 1) = 1 order by id", (session_id,))
+            names = [c[0] for c in cur.description]
+            return [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
 
 
 def list_dirs(root: Path) -> list[str]:

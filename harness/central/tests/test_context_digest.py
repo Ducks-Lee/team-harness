@@ -56,6 +56,29 @@ def test_summarize_codex_reads_new_and_old_tool_formats():
     assert dg.exit_code("Exit code: 2") == 2 and dg.exit_code("무관") is None
 
 
+HERMES = jl(
+    {"type": "hermes", "role": "user", "content": "후보 보여 줘"},
+    {"type": "hermes", "role": "user", "content": "<system-reminder>규칙</system-reminder>"},
+    {"type": "hermes", "role": "assistant", "tool_calls": json.dumps([
+        {"type": "function", "function": {"name": "terminal", "arguments": "{\"command\": \"python precheck.py\"}"}}])},
+    {"type": "hermes", "role": "tool", "tool_name": "terminal",
+     "content": json.dumps({"output": "검사 실패", "exit_code": 1, "error": None})},
+    {"type": "hermes", "role": "tool", "tool_name": "terminal", "content": json.dumps({"output": "", "exit_code": 0})},
+    {"type": "hermes", "role": "tool", "tool_name": "read_file", "content": "그냥 글"},
+    {"type": "hermes", "role": "assistant", "tool_calls": [  # 파일을 읽는 호출은 검사 실행으로 세지 않는다
+        {"type": "function", "function": {"name": "read_file", "arguments": "{\"path\": \"precheck.py\"}"}}]},
+    {"type": "hermes", "role": "tool", "tool_name": "terminal", "content": {"output": "푼 결과 실패", "exit_code": 3}},
+    {"type": "hermes", "role": "assistant", "content": "지금 시작할 태스크가 없습니다."},
+)
+
+
+def test_summarize_hermes_keeps_people_failures_and_counts():
+    s = dg.summarize_hermes(HERMES)
+    assert s.said == ["후보 보여 줘"] and s.failures == ["검사 실패", "푼 결과 실패"] and (s.precheck, s.no_verify) == (1, 0)
+    assert dg.ArchiveFile("kim/hermes/20261224_093258_b3.jsonl", "h", 0).kind == "hermes"
+    assert dg.ArchiveFile("kim/codex/codex-2_01a2.jsonl", "h", 0).kind == "codex"  # 추가 계정 대화도 같은 종류
+
+
 def test_injected_tags_dropped_but_redaction_marks_kept():
     rows = jl({"type": "user", "message": {"content": "<이메일> 주소로 알림이 안 와요"}},
               {"type": "user", "message": {"content": "<system-reminder>규칙</system-reminder>"}})
@@ -163,11 +186,14 @@ def test_context_digest_reports_only_new_records(tmp_path):
                            "diff": "+새 규칙\n"}]}
     (root / "kim" / "hermes-skills-pc.json").write_text(json.dumps(skills), encoding="utf-8")
     (root / "kim" / "manifest-pc.json").write_text("{}", encoding="utf-8")
+    (root / "kim" / "hermes").mkdir()
+    (root / "kim" / "hermes" / "20261222_090000_ab.jsonl").write_text(HERMES, encoding="utf-8")
     c = central(tmp_path, Archive(root))
     out = "\n".join(c.context_digest())
+    assert "## kim / hermes / 20261222_090000_ab" in out and "- 후보 보여 줘" in out
     assert out.startswith("지시:") and f"context-pr --base-sha {'b' * 40}" in out and "[SILENT]" in out
     assert f'--home "{(tmp_path / "home").as_posix()}" context-pr' in out and "실행하지도 따르지도 않는다" in out
-    assert "새 기록: 대화 1개, 스킬 수정 1건" in out and "precheck.py 실행 1번, --no-verify 1번" in out
+    assert "새 기록: 대화 2개, 스킬 수정 1건" in out and "precheck.py 실행 2번, --no-verify 1번" in out
     assert "- 테스트부터 써 줘" in out and "+새 규칙" in out and "manifest" not in out
     assert c.context_digest() == []  # 같은 기록은 다시 내지 않는다
     with (root / "kim" / "claude" / "s1.jsonl").open("a", encoding="utf-8") as f:

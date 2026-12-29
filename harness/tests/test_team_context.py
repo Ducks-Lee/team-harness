@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -134,6 +135,80 @@ def test_collect_picks_team_repo_sessions_outside_set_folders(tmp_path):
     saved = {p.relative_to(tmp_path / "archive").as_posix() for p in (tmp_path / "archive").rglob("*.jsonl")}
     assert saved == {"kim/claude/w.jsonl", "kim/codex/cw.jsonl", "kim/codex/cg.jsonl",
                      "kim/claude/b.jsonl"}
+
+
+def _hermes_db(path: Path, now_ms: float):
+    con = sqlite3.connect(path)
+    con.execute("create table sessions (id text primary key, source text, started_at real, last_activity_at real)")
+    con.execute("create table messages (id integer primary key autoincrement, session_id text, role text, content text,"
+                " tool_name text, tool_calls text, timestamp real, active integer)")
+    old = (now_ms - 3 * HOUR_MS) / 1000
+    for sid, source, at in (("h-talk", "discord", old), ("h-cron", "cron", old), ("h-live", "discord", now_ms / 1000)):
+        con.execute("insert into sessions values (?, ?, ?, ?)", (sid, source, at, at))
+        con.execute("insert into messages (session_id, role, content, timestamp, active) values (?, 'user', ?, ?, 1)",
+                    (sid, f"{sid} 접속 192.168.0.7", at))
+    con.execute("insert into messages (session_id, role, content, timestamp, active) values ('h-talk', 'user', '되감음', ?, 0)",
+                (old,))
+    con.execute("insert into messages (session_id, role, content, tool_name, timestamp, active) "
+                "values ('h-talk', 'tool', ?, 'read_file', ?, 1)", ("x" * 9000, old))
+    con.commit()
+    con.close()
+
+
+def test_collect_hermes_talks_and_extra_account_folders_only_with_team_repo_scope(tmp_path):
+    now = int(time.time() * 1000)
+    cfg = _make_sessions(tmp_path, now)
+    home = tmp_path / "home"
+    cfg["homeDir"] = str(home)
+    extra = home / ".codex-2" / "sessions" / "2026" / "12" / "20"
+    _session(extra / "rollout-x.jsonl", [{"type": "session_meta", "payload": {"id": "cx1", "cwd": "C:\\team\\repo"}}],
+             3 * HOUR_MS, now)  # 기본 계정의 cx1과 같은 번호
+    claude2 = home / ".claude-2" / "projects" / d.claude_folder_name(REPO)
+    _session(claude2 / "s1.jsonl", [_user("추가 계정에서 이어 함")], 3 * HOUR_MS, now)
+    hermes = tmp_path / "hermes"
+    hermes.mkdir()
+    _hermes_db(hermes / "state.db", now)
+    # 예전 동의(범위 표시 없음, 또는 작업 트리까지만 동의한 값)로 켠 설정은 추가 계정 폴더와 Hermes 대화를 모으지 않는다.
+    assert app.collect(cfg, files, now, "pc1", hermes_home=hermes)["new"] == 3
+    cfg["scope"] = d.SCOPE_TEAM_REPO_V1
+    assert app.collect(cfg, files, now, "pc1", hermes_home=hermes)["new"] == 0
+    cfg["scope"] = d.SCOPE_TEAM_REPO
+    r = app.collect(cfg, files, now, "pc1", hermes_home=hermes)
+    assert r["new"] == 3 and r["notIdle"] == 2  # 진행 중인 Claude 대화 하나와 Hermes 대화 하나
+    saved = {p.relative_to(tmp_path / "archive").as_posix() for p in (tmp_path / "archive").rglob("*.jsonl")}
+    assert {"kim/codex/codex-2_cx1.jsonl", "kim/claude/claude-2_s1.jsonl", "kim/hermes/h-talk.jsonl"} <= saved
+    assert "kim/hermes/h-cron.jsonl" not in saved and "kim/codex/cx1.jsonl" in saved
+    talk = (tmp_path / "archive" / "kim" / "hermes" / "h-talk.jsonl").read_text(encoding="utf-8")
+    assert "192.168" not in talk and "되감음" not in talk and len(talk) < 6000 and '"type":"hermes"' in talk
+    assert files.hermes_sessions(hermes / "missing.db", ("discord",)) == []
+    assert files.account_folders(home, ".codex") == [".codex-2"]
+
+
+def test_hermes_jsonl_unpacks_json_so_keys_are_redacted_and_keeps_exit_code():
+    tool = json.dumps({"output": "x" * 9000, "exit_code": 2, "user_id": 1234567890, "cookie": "abcdefghijkl"})
+    calls = json.dumps([{"function": {"name": "terminal", "arguments": json.dumps({"command": "ls"})}}])
+    text = d.hermes_jsonl([{"role": "tool", "content": tool, "tool_name": "terminal"},
+                           {"role": "assistant", "content": "", "tool_calls": calls},
+                           {"role": "user", "content": "{깨진 글"}])
+    rows = [json.loads(x) for x in redact_jsonl(text).splitlines()]
+    assert rows[0]["content"]["exit_code"] == 2 and len(rows[0]["content"]["output"]) == d.HERMES_TOOL_TEXT + 1
+    assert "1234567890" not in json.dumps(rows) and "abcdefghijkl" not in json.dumps(rows)
+    assert rows[1]["tool_calls"][0]["function"]["name"] == "terminal" and rows[2]["content"] == "{깨진 글"
+
+
+def test_collect_skips_hermes_session_it_could_not_read(tmp_path, monkeypatch):
+    now = int(time.time() * 1000)
+    cfg = {**_make_sessions(tmp_path, now), "scope": d.SCOPE_TEAM_REPO, "homeDir": str(tmp_path / "nohome")}
+    hermes = tmp_path / "hermes"
+    hermes.mkdir()
+    _hermes_db(hermes / "state.db", now)
+    app.collect(cfg, files, now, "pc1", hermes_home=hermes)
+    before = (tmp_path / "archive" / "kim" / "hermes" / "h-talk.jsonl").read_text(encoding="utf-8")
+    monkeypatch.setattr(files, "hermes_messages", lambda db, sid: None)  # 봇이 쓰는 중이라 잠긴 경우
+    with sqlite3.connect(hermes / "state.db") as con:
+        con.execute("insert into messages (session_id, role, content, timestamp, active) values ('h-talk', 'user', 'x', 0, 1)")
+    r = app.collect(cfg, files, now, "pc1", hermes_home=hermes)
+    assert r["updated"] == 0 and (tmp_path / "archive" / "kim" / "hermes" / "h-talk.jsonl").read_text(encoding="utf-8") == before
 
 
 def test_consent_enable_disable_and_collect_only_when_enabled(tmp_path):

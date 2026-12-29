@@ -43,6 +43,8 @@ def context_instruction(team_repo: str, command: str, base_sha: str) -> str:
 
 # ---- 새 기록 고르기 ----
 
+SESSION_KINDS = ("claude", "codex", "hermes")  # 대화 기록 출처
+
 @dataclass(frozen=True)
 class ArchiveFile:
     rel: str  # 보관 폴더 기준 경로(/로 구분)
@@ -51,10 +53,10 @@ class ArchiveFile:
 
     @property
     def kind(self) -> str:
-        """claude, codex, skills, flow 가운데 하나. 그 밖이면 빈 글."""
+        """claude, codex, hermes(Hermes와 나눈 대화), skills, flow 가운데 하나. 그 밖이면 빈 글."""
         parts = self.rel.split("/")
         name = parts[-1]
-        if len(parts) == 3 and parts[1] in ("claude", "codex") and name.endswith(".jsonl"):
+        if len(parts) == 3 and parts[1] in SESSION_KINDS and name.endswith(".jsonl"):
             return parts[1]
         if len(parts) == 2 and name.startswith("hermes-skills-") and name.endswith(".json"):
             return "skills"
@@ -189,6 +191,49 @@ def summarize_codex(text: str) -> Summary:
         if row.get("type") == "response_item" and isinstance(row.get("payload"), dict):
             _codex_item(s, row["payload"])
     return s
+
+
+def _loads(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _hermes_commands(s: Summary, tool_calls) -> None:
+    """셸 명령을 돌린 호출의 command 칸만 센다(파일을 읽는 호출 인자에 precheck.py가 있어도 세지 않게)."""
+    calls = _loads(tool_calls)
+    for c in calls if isinstance(calls, list) else []:
+        fn = c.get("function") if isinstance(c, dict) else None
+        args = _loads((fn or {}).get("arguments")) if isinstance(fn, dict) else None
+        if isinstance(args, dict) and isinstance(args.get("command"), (str, list)):
+            command = args["command"]
+            _count_command(s, command if isinstance(command, str) else " ".join(map(str, command)))
+
+
+def summarize_hermes(text: str) -> Summary:
+    """Hermes와 나눈 대화: 사람이 한 말, 실패한 명령(종료 코드가 0이 아님), 검사 명령 수."""
+    s = Summary()
+    for row in _rows(text):
+        if row.get("type") != "hermes":
+            continue
+        role, content = row.get("role"), row.get("content")
+        if role == "user" and isinstance(content, str) and not _is_injected(content):
+            _add(s.said, content, SAID_LIMIT)
+        elif role == "assistant" and row.get("tool_calls"):
+            _hermes_commands(s, row["tool_calls"])
+        elif role == "tool":
+            out = _loads(content)
+            code = out.get("exit_code") if isinstance(out, dict) else None
+            if isinstance(code, int) and code != 0:
+                _add(s.failures, str(out.get("output") or out.get("error") or json.dumps(out, ensure_ascii=False)),
+                     FAIL_LIMIT)
+    return s
+
+
+SUMMARIZERS = {"claude": summarize_claude, "codex": summarize_codex, "hermes": summarize_hermes}
 
 
 def head_hash(text: str, n: int) -> str:
