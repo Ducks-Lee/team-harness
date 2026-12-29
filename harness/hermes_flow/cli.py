@@ -127,32 +127,61 @@ def run_coder(flow: Flow, ref: str, prompt: str, timeout: int, review: bool = Fa
         return [f"[오류] {ref}는 코딩 단계가 아니라서 코딩 에이전트를 돌리지 않습니다(지금 단계: {phase})"]
     name = flow.s.member.coder
     label = d.CODER_NAMES.get(name, name)
+    workdir = Path(run["path"])
     started = time.monotonic()
-    code, out = coder.run(name, Path(run["path"]), prompt, timeout, review)
+    prev_home = coder.account_home(name, None)
+    before = coder.session_files(name, prev_home)
+    code, out = coder.run(name, workdir, prompt, timeout, review)
     if not d.usage_limited(code, out):
         return [f"[코딩 에이전트] 종료 코드 {code}", out]
-    # 한도에 걸리면 같은 에이전트를 이 PC에 등록한 다음 구독 계정으로 같은 작업 폴더에서 이어 돌린다.
+    # 한도에 걸리면 같은 에이전트를 다음 구독 계정으로 바꿔 같은 작업 폴더에서 이어 돌린다.
     # 추가 계정은 홈 폴더의 .codex-2·.claude-2 같은 폴더다. 로그인만 하면 따로 등록하지 않아도 쓴다.
+    # 먼저 멈춘 대화를 다음 계정 폴더로 복사해 그 대화를 이어 하고, 불러오지 못하면 작업 폴더 상태부터 새로 시작한다.
+    session = coder.new_session(name, prev_home, workdir, before)
     accounts = coder.find_accounts(name)
     notes, used = [], 0
+
+    def too_late(left: int, nxt: int) -> list[str]:
+        return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out,
+                (f"[하네스] {label} {d.account_label(used)}에서 구독 사용량 한도에 걸렸습니다. "
+                 f"남은 시간이 {max(left, 0)}초뿐이라 다음 계정({d.account_label(nxt)})으로 이어 돌리지 않았습니다. "
+                 "'이어 하기'로 다시 부르면 처음부터 시간을 받습니다.")]
+
+    def left_time() -> int:
+        return timeout - int(time.monotonic() - started)
+
     for i, account in enumerate(accounts, 1):
         if not coder.logged_in(name, account):
             notes.append(f"[하네스] {d.account_label(i)}에 로그인 정보가 없어 건너뛰었습니다.")
             continue
-        # 여러 번 돌려도 Hermes 터미널 제한 안에 끝나게, 이어 돌리는 계정에는 남은 시간만 준다.
-        left = timeout - int(time.monotonic() - started)
+        home = Path(account)
+        copied = coder.copy_session(session[1], prev_home, home) if session else None
+        # 여러 번 돌려도 Hermes 터미널 제한 안에 끝나게, 이어 돌리는 계정에는 남은 시간만 준다(찾기·복사 뒤에 잰다).
+        left = left_time()
         if left < d.MIN_CONTINUE_SECONDS:
-            return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out,
-                    (f"[하네스] {label} {d.account_label(used)}에서 구독 사용량 한도에 걸렸습니다. "
-                     f"남은 시간이 {max(left, 0)}초뿐이라 다음 계정({d.account_label(i)})으로 이어 돌리지 않았습니다. "
-                     "'이어 하기'로 다시 부르면 처음부터 시간을 받습니다.")]
-        code_i, out_i = coder.run(name, Path(run["path"]), d.continue_prompt(prompt), left, review, account=account)
+            return too_late(left, i)
+        before_i = coder.session_files(name, home)
+        if copied:
+            code_i, out_i = coder.run(name, workdir, d.RESUME_PROMPT, left, review, account=account, resume=session[0])
+            how, next_session = "멈춘 대화를 불러와 이어 함", (session[0], copied)
+            if d.resume_failed(code_i, out_i):
+                left = left_time()
+                if left < d.MIN_CONTINUE_SECONDS:
+                    return too_late(left, i)
+                notes.append(f"[하네스] {d.account_label(i)}에서 멈춘 대화를 불러오지 못해 작업 폴더 상태부터 새로 시작합니다.")
+                before_i = coder.session_files(name, home)
+                code_i, out_i = coder.run(name, workdir, d.continue_prompt(prompt), left, review, account=account)
+                how, next_session = "작업 폴더 상태부터 새로 시작", None
+        else:
+            code_i, out_i = coder.run(name, workdir, d.continue_prompt(prompt), left, review, account=account)
+            how, next_session = "작업 폴더 상태부터 새로 시작", None
         if d.login_failed(code_i, out_i) and not d.usage_limited(code_i, out_i):
             notes.append(f"[하네스] {d.account_label(i)}의 로그인이 만료돼 건너뛰었습니다. 그 계정 폴더로 다시 로그인해 주세요.")
             continue
         notes.append(f"[하네스] {label} {d.account_label(used)}에서 구독 사용량 한도에 걸려 "
-                     f"다음 계정({d.account_label(i)})으로 이어 돌렸습니다.")
-        code, out, used = code_i, out_i, i
+                     f"다음 계정({d.account_label(i)})으로 이어 돌렸습니다({how}).")
+        code, out, used, prev_home = code_i, out_i, i, home
+        session = next_session or coder.new_session(name, home, workdir, before_i)
         if not d.usage_limited(code, out):
             return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out]
     folder = d.ACCOUNT_FOLDER.get(name, name)

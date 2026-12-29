@@ -574,6 +574,22 @@ def account_label(index: int) -> str:
     return "기본 계정" if index == 0 else f"추가 계정 {index}"
 
 
+RESUME_PROMPT = ("[이어 하기] 앞선 구독 계정이 사용량 한도에 걸려 이 대화가 멈췄고, 다른 계정으로 같은 대화를 이어 받았다. "
+                 "먼저 `git status`로 지금 상태를 확인한 뒤, 처음 지시에서 남은 일을 이어서 끝까지 한다.")
+_RESUME_FAILED = re.compile(r"no rollout found|thread/resume failed|no conversation found|could not resume|"
+                            r"encrypted[ _]content|invalid_encrypted_content", re.IGNORECASE)
+RESUME_FAIL_OUTPUT = 4000  # 불러오기 실패는 곧바로 짧게 끝난다. 이보다 긴 출력은 이어 받아 일하다 실패한 것으로 본다
+
+
+def resume_failed(code: int, output: str) -> bool:
+    """대화 이어 하기가 대화를 불러오지 못하고 곧바로 끝났는가(대화를 못 찾음, 다른 계정이라 기록을 못 읽음 등).
+    한도와 로그인 실패는 따로 다룬다. 일하다 실패한 실행을 새로 다시 돌리지 않게, 짧은 출력의 실패 문구만 본다."""
+    text = output or ""
+    if code == 0 or usage_limited(code, text) or login_failed(code, text) or len(text) > RESUME_FAIL_OUTPUT:
+        return False
+    return bool(_RESUME_FAILED.search(text))
+
+
 def continue_prompt(prompt: str) -> str:
     """한도에 걸린 계정의 일을 다른 계정이 이어 받을 때 붙이는 안내."""
     return ("[이어 하기] 앞서 다른 구독 계정으로 같은 지시를 받아 일하다 사용량 한도에 걸려 멈췄다. "

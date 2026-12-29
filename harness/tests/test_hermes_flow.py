@@ -1246,6 +1246,8 @@ def _coding_flow(monkeypatch, accounts=()):
     from harness.hermes_flow import cli
     flow, _plane, _git, store = make_flow([task(1)])
     monkeypatch.setattr("harness.hermes_flow.coder.find_accounts", lambda name: list(accounts))
+    monkeypatch.setattr("harness.hermes_flow.coder.new_session", lambda *a: None)  # 이어 할 대화가 없는 경우가 기본
+    monkeypatch.setattr("harness.hermes_flow.coder.session_files", lambda *a: set())
     store.data["running"]["T-1"] = {"phase": "coding", "path": "work/t-1"}
     return cli, flow
 
@@ -1257,7 +1259,7 @@ def test_run_coder_continues_with_next_account_on_usage_limit(monkeypatch):
     cli, flow = _coding_flow(monkeypatch, ["acc-2", "acc-3"])
     calls = []
 
-    def fake_run(name, workdir, prompt, timeout, review=False, account=None):
+    def fake_run(name, workdir, prompt, timeout, review=False, account=None, resume=None):
         calls.append((name, account, prompt))
         return (1, LIMIT) if account in (None, "acc-2") else (0, "끝")
 
@@ -1267,8 +1269,8 @@ def test_run_coder_continues_with_next_account_on_usage_limit(monkeypatch):
     coder_name = flow.s.member.coder
     assert [(c[0], c[1]) for c in calls] == [(coder_name, None), (coder_name, "acc-2"), (coder_name, "acc-3")]
     assert calls[1][2].startswith("[이어 하기]") and calls[2][2].startswith("[이어 하기]")
-    assert out[0].endswith("기본 계정에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 1)으로 이어 돌렸습니다.")
-    assert out[1].endswith("추가 계정 1에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 2)으로 이어 돌렸습니다.")
+    assert out[0].endswith("기본 계정에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 1)으로 이어 돌렸습니다(작업 폴더 상태부터 새로 시작).")
+    assert out[1].endswith("추가 계정 1에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 2)으로 이어 돌렸습니다(작업 폴더 상태부터 새로 시작).")
     assert out[2:] == ["[코딩 에이전트] 추가 계정 2 종료 코드 0", "끝"]
 
 
@@ -1294,16 +1296,115 @@ def test_run_coder_skips_extra_account_with_expired_login(monkeypatch):
     monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
     out = cli.run_coder(flow, "T-1", "지시", 1500)
     assert out[0].startswith("[하네스] 추가 계정 1의 로그인이 만료돼 건너뛰었습니다.")
-    assert out[1].endswith("기본 계정에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 2)으로 이어 돌렸습니다.")
+    assert out[1].endswith("기본 계정에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 2)으로 이어 돌렸습니다(작업 폴더 상태부터 새로 시작).")
     assert out[2:] == ["[코딩 에이전트] 추가 계정 2 종료 코드 0", "끝"]
     assert d.login_failed(1, "Error: 401 Unauthorized") and not d.login_failed(0, "Not logged in")
 
 
+def test_run_coder_resumes_stopped_conversation_in_next_account(monkeypatch, tmp_path):
+    cli, flow = _coding_flow(monkeypatch, [str(tmp_path / ".codex-2")])
+    calls, copied = [], []
+
+    def fake_run(name, workdir, prompt, timeout, review=False, account=None, resume=None):
+        calls.append((account, resume, prompt))
+        return (1, LIMIT) if account is None else (0, "끝")
+
+    monkeypatch.setattr("harness.hermes_flow.coder.run", fake_run)
+    monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
+    monkeypatch.setattr("harness.hermes_flow.coder.new_session", lambda *a: ("sid-1", tmp_path / "s.jsonl"))
+    monkeypatch.setattr("harness.hermes_flow.coder.copy_session", lambda *a: copied.append(a) or tmp_path / "c.jsonl")
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    assert calls[1][:2] == (str(tmp_path / ".codex-2"), "sid-1") and calls[1][2] == d.RESUME_PROMPT
+    assert copied and copied[0][2] == tmp_path / ".codex-2"
+    assert out[0].endswith("다음 계정(추가 계정 1)으로 이어 돌렸습니다(멈춘 대화를 불러와 이어 함).")
+
+
+def test_run_coder_starts_fresh_when_resume_fails(monkeypatch, tmp_path):
+    cli, flow = _coding_flow(monkeypatch, ["acc-2"])
+    calls = []
+
+    def fake_run(name, workdir, prompt, timeout, review=False, account=None, resume=None):
+        calls.append(resume)
+        if account is None:
+            return 1, LIMIT
+        return (1, "Error: thread/resume failed: no rollout found") if resume else (0, "끝")
+
+    monkeypatch.setattr("harness.hermes_flow.coder.run", fake_run)
+    monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
+    monkeypatch.setattr("harness.hermes_flow.coder.new_session", lambda *a: ("sid-1", tmp_path / "s.jsonl"))
+    monkeypatch.setattr("harness.hermes_flow.coder.copy_session", lambda *a: tmp_path / "c.jsonl")
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    assert calls == [None, "sid-1", None]
+    assert out[0] == "[하네스] 추가 계정 1에서 멈춘 대화를 불러오지 못해 작업 폴더 상태부터 새로 시작합니다."
+    assert out[1].endswith("(작업 폴더 상태부터 새로 시작).") and out[2:] == ["[코딩 에이전트] 추가 계정 1 종료 코드 0", "끝"]
+
+
+def test_resume_failed_tells_failed_load_from_real_work():
+    assert d.resume_failed(1, "No conversation found with session ID: x")
+    assert d.resume_failed(1, "Error: thread/resume failed: no rollout found for thread id x")
+    assert not d.resume_failed(1, "알 수 없는 오류")  # 실패 문구가 없으면 일하다 실패한 것으로 보고 다시 돌리지 않는다
+    assert not d.resume_failed(1, "no rollout found\n" + "시험 로그 " * 2000)  # 긴 출력은 일하다 실패한 것
+    assert not d.resume_failed(0, "no rollout found")
+    assert not d.resume_failed(1, LIMIT) and not d.resume_failed(1, "Not logged in")
+
+
+def _rollout(path, sid, cwd):
+    import json as _json
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_json.dumps({"type": "session_meta", "payload": {"id": sid, "cwd": str(cwd)}}) + "\n",
+                    encoding="utf-8")
+
+
+def test_new_session_takes_only_the_single_new_conversation_of_workdir(tmp_path):
+    from harness.hermes_flow import coder
+    home, work = tmp_path / "codex", tmp_path / "work"
+    day = home / "sessions" / "2026" / "12" / "29"
+    _rollout(day / "rollout-old.jsonl", "old", work)
+    before = coder.session_files("codex", home)
+    _rollout(day / "rollout-new.jsonl", "new", work)
+    _rollout(day / "rollout-else.jsonl", "else", tmp_path / "other")
+    (day / "rollout-half.jsonl").write_text('{"type": "session_me', encoding="utf-8")  # 쓰는 도중인 파일
+    (day / "rollout-list.jsonl").write_text('{"payload": [1]}\n', encoding="utf-8")
+    assert coder.new_session("codex", home, work, before) == ("new", day / "rollout-new.jsonl")
+    _rollout(day / "rollout-two.jsonl", "two", work)  # 같은 폴더에 새 대화가 둘이면 어느 것인지 몰라 쓰지 않는다
+    assert coder.new_session("codex", home, work, before) is None
+    chome = tmp_path / "claude"
+    folder = chome / "projects" / coder._claude_folder(work)
+    folder.mkdir(parents=True)
+    before = coder.session_files("claude", chome)
+    (folder / "c1.jsonl").write_text("{}", encoding="utf-8")
+    sid, path = coder.new_session("claude", chome, work, before)
+    assert sid == "c1"
+    target = coder.copy_session(path, chome, tmp_path / ".claude-2")
+    assert target == tmp_path / ".claude-2" / "projects" / coder._claude_folder(work) / "c1.jsonl" and target.is_file()
+
+
+def test_coder_run_passes_resume_to_each_agent(monkeypatch, tmp_path):
+    from harness.hermes_flow import coder
+    seen = []
+
+    class FakePopen:
+        returncode = 0
+
+        def __init__(self, args, *a, **k):
+            seen.append(args)
+
+        def communicate(self, text, timeout=None):
+            return "끝", ""
+
+    monkeypatch.setattr(coder.subprocess, "Popen", FakePopen)
+    coder.run("claude", tmp_path, "지시", 60, review=True, resume="sid-c")
+    coder.run("codex", tmp_path, "지시", 60, review=True, resume="sid-x")
+    assert seen[0][-2:] == ["--resume", "sid-c"]
+    assert seen[1][-3:] == ["resume", "sid-x", "-"] and seen[1].index("-C") < seen[1].index("resume")
+
+
 def test_run_coder_gives_next_account_only_the_time_left(monkeypatch):
     cli, flow = _coding_flow(monkeypatch, ["acc-2"])
-    clock, timeouts = iter([0.0, 1000.0]), []
+    from itertools import chain, repeat
+    clock, timeouts = chain([0.0], repeat(1000.0)), []
 
-    def fake_run(name, workdir, prompt, timeout, review=False, account=None):
+    def fake_run(name, workdir, prompt, timeout, review=False, account=None, resume=None):
         timeouts.append(timeout)
         return (1, LIMIT) if account is None else (0, "끝")
 
@@ -1312,7 +1413,7 @@ def test_run_coder_gives_next_account_only_the_time_left(monkeypatch):
     monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
     cli.run_coder(flow, "T-1", "지시", 1500)
     assert timeouts == [1500, 500]
-    clock, timeouts[:] = iter([0.0, 1300.0]), []
+    clock, timeouts[:] = chain([0.0], repeat(1300.0)), []
     out = cli.run_coder(flow, "T-1", "지시", 1500)
     assert timeouts == [1500] and "남은 시간이 200초뿐이라 다음 계정(추가 계정 1)으로 이어 돌리지 않았습니다" in out[-1]
 

@@ -7,6 +7,7 @@ Hermes가 옵션을 스스로 지어 붙이지 않게, 실행 허락 옵션은 �
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -83,6 +84,75 @@ def find_accounts(coder: str, home: Path | None = None) -> list[str]:
         return []
 
 
+def account_home(coder: str, account: str | None) -> Path:
+    """그 계정의 대화 기록이 쌓이는 폴더. 기본 계정은 환경 변수(있으면)나 홈의 .codex·.claude 폴더."""
+    if account:
+        return Path(account)
+    env = os.environ.get(ACCOUNT_ENV[coder])
+    return Path(env) if env else Path.home() / ACCOUNT_FOLDER[coder]
+
+
+def _claude_folder(workdir: Path) -> str:
+    from harness.team_context.domain import claude_folder_name
+    return claude_folder_name(str(workdir))
+
+
+def _norm_dir(path) -> str:
+    return str(path or "").removeprefix("\\\\?\\").replace("\\", "/").rstrip("/").lower()
+
+
+def _same_dir(a, b) -> bool:
+    return _norm_dir(a) == _norm_dir(b)
+
+
+def session_files(coder: str, home: Path) -> set[Path]:
+    """그 계정 폴더에 지금 있는 대화 파일 목록. 실행 전후를 비교해 이번 실행이 만든 대화를 찾는 데 쓴다."""
+    try:
+        if coder == "claude":
+            return set((home / "projects").glob("*/*.jsonl"))
+        return set((home / "sessions").rglob("rollout-*.jsonl"))
+    except OSError:
+        return set()
+
+
+def _codex_meta(path: Path) -> dict:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            first = json.loads(fh.readline() or "{}")
+    except (OSError, ValueError):
+        return {}  # 쓰는 도중이라 첫 줄이 덜 써진 파일 등
+    payload = first.get("payload") if isinstance(first, dict) else None
+    return payload if isinstance(payload, dict) else {}
+
+
+def new_session(coder: str, home: Path, workdir: Path, before: set[Path]) -> tuple[str, Path] | None:
+    """실행 전 목록(before)에 없던, 이 작업 폴더의 대화가 딱 하나면 그 (세션 번호, 파일). 없거나 여럿이면 None.
+    같은 폴더에서 다른 실행이 겹쳤을 때 엉뚱한 대화를 이어 받지 않게 하나일 때만 쓴다."""
+    found = []
+    for f in session_files(coder, home) - before:
+        if coder == "claude":
+            if f.parent.name == _claude_folder(workdir):
+                found.append((f.stem, f))
+            continue
+        meta = _codex_meta(f)
+        if meta.get("id") and _same_dir(meta.get("cwd"), workdir):
+            found.append((str(meta["id"]), f))
+    return found[0] if len(found) == 1 else None
+
+
+def copy_session(path: Path, src_home: Path, dst_home: Path) -> Path | None:
+    """대화 파일을 다음 계정 폴더의 같은 자리로 복사하고 그 자리를 돌려준다(그 계정이 같은 대화를 이어 하게).
+    이미 있어도 원본이 더 새것이면 덮어쓴다."""
+    try:
+        target = dst_home / path.relative_to(src_home)
+        if not target.exists() or path.stat().st_mtime > target.stat().st_mtime:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+        return target
+    except (OSError, ValueError):
+        return None
+
+
 def logged_in(coder: str, account: str) -> bool:
     """추가 계정 폴더에 로그인 정보 파일이 있는가. 파일이 있어도 로그인이 만료됐을 수는 있다."""
     return (Path(account) / LOGIN_FILE[coder]).is_file()
@@ -138,19 +208,21 @@ def _combine(stdout: str, stderr: str) -> str:
 
 
 def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = False,
-        account: str | None = None) -> tuple[int, str]:
+        account: str | None = None, resume: str | None = None) -> tuple[int, str]:
     """에이전트를 돌리고 (종료 코드, 출력 끝부분)을 돌려준다. 지시는 표준 입력으로 넘긴다.
-    account: 추가 계정 폴더. 주면 그 폴더에 로그인한 구독 계정으로 돌린다(비우면 이 PC의 기본 계정)."""
+    account: 추가 계정 폴더. 주면 그 폴더에 로그인한 구독 계정으로 돌린다(비우면 이 PC의 기본 계정).
+    resume: 이어 할 대화의 세션 번호. 주면 그 대화에 이어서 지시를 보낸다."""
     text = with_review_rules(prompt) if review else with_rules(prompt, coder)
+    tail = ["resume", resume, "-"] if resume else ["-"]
     if coder == "claude":
-        args = claude_args(review)
+        args = [*claude_args(review), *(["--resume", resume] if resume else [])]
     elif review:
-        args = [*codex_args(workdir, "", review=True), "-"]
+        args = [*codex_args(workdir, "", review=True), *tail]
     else:
         git_dir = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=workdir,
                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
                                  check=False).stdout.strip()
-        args = [*codex_args(workdir, git_dir, uv_cache=_uv_cache_dir()), "-"]
+        args = [*codex_args(workdir, git_dir, uv_cache=_uv_cache_dir()), *tail]
     env = codex_env() if coder == "codex" else None
     if account:
         env = {**(env or os.environ), ACCOUNT_ENV[coder]: account}
