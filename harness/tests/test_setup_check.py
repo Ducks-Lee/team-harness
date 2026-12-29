@@ -75,6 +75,30 @@ def test_hermes_found_in_installer_folder_even_when_not_on_path():
     assert named["Hermes 점검(hermes doctor)"].status == sc.PASS
 
 
+DOCTOR_TAIL = """
+  ✓ No active security advisories
+────────────────────
+  Found {n} issue(s) to address:
+
+  1. Run 'hermes setup' to configure missing API keys for full tool access
+  2. web workspace has 8 npm vulnerabilities; wait for an upstream lockfile fix, then update your installation
+{extra}
+  Tip: run 'hermes doctor --fix' to auto-fix what's possible.
+"""
+
+
+def test_hermes_doctor_passes_when_only_ignorable_issues_remain():
+    out = "\x1b[33m" + DOCTOR_TAIL.format(n=2, extra="") + "\x1b[0m"
+    r = sc.check_hermes_doctor(1, out)
+    assert r.status == sc.PASS and "선택 도구의 API 키" in r.detail and "화면 패키지 보안 경고" in r.detail
+    bad = DOCTOR_TAIL.format(n=3, extra="  3. Gateway is not running; start it with hermes gateway start")
+    r = sc.check_hermes_doctor(1, bad)
+    assert r.status == sc.FAIL and "Gateway is not running" in r.detail and "API keys" not in r.detail
+    assert sc.check_hermes_doctor(1, "알 수 없는 오류").status == sc.FAIL  # 목록이 없으면 지금처럼 실패
+    assert sc.check_hermes_doctor(0, "").status == sc.PASS
+    assert sc.check_hermes_doctor(None, "").status == sc.UNKNOWN
+
+
 def test_keys_report_missing_names_but_never_values():
     r = sc.check_keys("x", ("A_KEY", "B_KEY"), {"A_KEY"}, "넣는다")
     assert r.status == sc.FAIL and "B_KEY" in r.detail and "A_KEY" not in r.detail

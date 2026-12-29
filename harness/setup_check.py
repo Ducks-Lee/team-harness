@@ -158,6 +158,40 @@ def check_exit_code(name: str, rc: int | None, ok_msg: str, fix: str) -> Result:
     return Result(name, PASS, ok_msg) if rc == 0 else Result(name, FAIL, fix)
 
 
+# hermes doctor가 문제로 세지만 팀 흐름과 상관없거나 팀원이 고칠 수 없는 것
+DOCTOR_IGNORED = (
+    (re.compile(r"configure missing API keys for full tool access", re.IGNORECASE), "팀 흐름에서 쓰지 않는 선택 도구의 API 키 미설정"),
+    (re.compile(r"npm vulnerabilities; wait for an upstream lockfile fix", re.IGNORECASE),
+     "Hermes 제작사가 고쳐야 하는 화면 패키지 보안 경고"),
+)
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def doctor_issues(output: str) -> list[str]:
+    """hermes doctor 출력 끝의 'Found N issue(s) to address:' 아래 번호 목록."""
+    text = _ANSI.sub("", output or "")
+    _, found, rest = text.partition("issue(s) to address:")
+    if not found:
+        return []
+    return [m.group(1).strip() for m in re.finditer(r"^\s*\d+\.\s+(.+)$", rest, re.MULTILINE)]
+
+
+def check_hermes_doctor(rc: int | None, output: str) -> Result:
+    """종료 코드만 보지 않고 남은 문제 목록을 본다. 무시해도 되는 문제만 남았으면 통과로 친다."""
+    name = "Hermes 점검(hermes doctor)"
+    if rc is None:
+        return Result(name, UNKNOWN, "명령을 실행하지 못했다. 직접 실행해 확인한다: hermes doctor")
+    if rc == 0:
+        return Result(name, PASS, "문제 없음")
+    issues = doctor_issues(output)
+    left = [i for i in issues if not any(pat.search(i) for pat, _ in DOCTOR_IGNORED)]
+    if issues and not left:
+        notes = sorted({why for i in issues for pat, why in DOCTOR_IGNORED if pat.search(i)})
+        return Result(name, PASS, "고칠 문제 없음. 그대로 두는 경고: " + ", ".join(notes))
+    shown = "; ".join(x[:120] for x in left[:3]) if left else "문제 목록을 읽지 못했다"
+    return Result(name, FAIL, f"{shown}. hermes doctor --fix 를 실행한 뒤 다시 확인한다")
+
+
 def check_agent_logins(states: Mapping[str, bool | None]) -> Result:
     """states: 설치된 코딩 에이전트 이름 -> 로그인 여부(True/False, 모르면 None)."""
     name = "코딩 에이전트 로그인"
@@ -275,8 +309,7 @@ def run_checks(env: Env) -> list[Result]:
     results.append(check_team_context(*team_context_status()))
 
     if hermes:
-        doctor_rc = env.run([hermes, "doctor"])[0]
-        results.append(check_exit_code("Hermes 점검(hermes doctor)", doctor_rc, "문제 없음", "hermes doctor --fix 를 실행한다"))
+        results.append(check_hermes_doctor(*env.run([hermes, "doctor"])))
         results.append(Result("Hermes ChatGPT(Codex) 로그인", UNKNOWN,
                               "공식 문서에 종료 코드 설명이 없다. 직접 확인: hermes auth status openai-codex"))
         results.append(Result("Discord 봇 연결", UNKNOWN,
