@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from harness.team_context.jsjson import JSParseError, js_number, parse, to_units
 
 SOURCES = ("claude", "codex")
+SCOPE_TEAM_REPO = "team-repo"  # 같은 팀 저장소의 작업 트리·사본까지 모으는 범위. 이 범위로 동의해 켜면 설정에 남는다
 _NOT_ALNUM = re.compile(r"[^A-Za-z0-9]")
 _NOT_SAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -40,6 +41,21 @@ def is_project_cwd(cwd, repo_paths) -> bool:
     return any(c == normalize_path(p) or c.startswith(normalize_path(p) + "/") for p in repo_paths)
 
 
+def normalize_repo_url(url) -> str:
+    """같은 저장소를 가리키는 원격 주소를 한 모양으로: https·ssh 형식, 끝의 .git, 로그인 정보, 대소문자를 맞춘다."""
+    u = str(url or "").strip().lower()
+    u = re.sub(r"^[a-z+]+://", "", u)
+    u = re.sub(r"^[^@/]+@", "", u)  # 로그인 정보(git@, 사용자:토큰@)
+    u = re.sub(r"^([^/:]+):(?!\d+/)", r"\1/", u)  # ssh 짧은 형식 host:owner/repo
+    return re.sub(r"(\.git)?/*$", "", u)
+
+
+def is_team_repo_url(url, repo_urls) -> bool:
+    """대화를 연 폴더의 원격 주소가 팀 저장소 주소인가. 작업 트리나 다른 위치에 받은 사본도 같은 주소를 쓴다."""
+    u = normalize_repo_url(url)
+    return bool(u) and u in {normalize_repo_url(x) for x in repo_urls if x}
+
+
 def parse_codex_meta(first_line: str) -> dict | None:
     """Codex 세션 파일 첫 줄(session_meta)에서 작업 폴더와 세션 번호를 꺼낸다."""
     try:
@@ -52,7 +68,8 @@ def parse_codex_meta(first_line: str) -> dict | None:
     sid = payload.get("id")
     if sid is None:
         sid = payload.get("session_id")
-    return {"cwd": payload.get("cwd"), "id": sid}
+    git = payload.get("git") if isinstance(payload.get("git"), dict) else {}
+    return {"cwd": payload.get("cwd"), "id": sid, "repo_url": git.get("repository_url")}
 
 
 def claude_cwd(head: str) -> str | None:
@@ -168,7 +185,8 @@ def consent_text(member: str, repo_paths, archive_dir: str, min_idle: int, at: s
 
 1. 모으는 것
    - 이 PC의 Claude Code 대화(~/.claude/projects)와 Codex 대화(~/.codex/sessions) 가운데,
-     작업 폴더가 아래 폴더 안인 대화만 모은다. 다른 프로젝트의 대화는 모으지 않는다.
+     작업 폴더가 아래 폴더 안인 대화와, 작업 폴더의 원격 저장소 주소가 아래 폴더의 주소와 같은 대화
+     (같은 팀 저장소의 작업 트리, 다른 위치에 받은 사본)만 모은다. 다른 프로젝트의 대화는 모으지 않는다.
 {paths}
    - 마지막 수정 뒤 {min_idle}분이 지난 대화만 모은다.
    - Hermes 태스크 흐름의 태스크 번호와 단계(시작 중, 사람 필요 등)도 함께 올린다.

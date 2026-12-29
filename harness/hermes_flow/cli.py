@@ -25,6 +25,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -124,9 +125,41 @@ def run_coder(flow: Flow, ref: str, prompt: str, timeout: int, review: bool = Fa
         from harness.hermes_flow.domain import PHASE_NAMES
         phase = PHASE_NAMES.get(run.get("phase"), run.get("phase"))
         return [f"[오류] {ref}는 코딩 단계가 아니라서 코딩 에이전트를 돌리지 않습니다(지금 단계: {phase})"]
-    code, out = coder.run(flow.s.member.coder, Path(run["path"]), prompt, timeout, review)
-    return [f"[코딩 에이전트] 종료 코드 {code}", out]
-
+    name = flow.s.member.coder
+    label = d.CODER_NAMES.get(name, name)
+    started = time.monotonic()
+    code, out = coder.run(name, Path(run["path"]), prompt, timeout, review)
+    if not d.usage_limited(code, out):
+        return [f"[코딩 에이전트] 종료 코드 {code}", out]
+    # 한도에 걸리면 같은 에이전트를 이 PC에 등록한 다음 구독 계정으로 같은 작업 폴더에서 이어 돌린다.
+    # 추가 계정은 홈 폴더의 .codex-2·.claude-2 같은 폴더다. 로그인만 하면 따로 등록하지 않아도 쓴다.
+    accounts = coder.find_accounts(name)
+    notes, used = [], 0
+    for i, account in enumerate(accounts, 1):
+        if not coder.logged_in(name, account):
+            notes.append(f"[하네스] {d.account_label(i)}에 로그인 정보가 없어 건너뛰었습니다.")
+            continue
+        # 여러 번 돌려도 Hermes 터미널 제한 안에 끝나게, 이어 돌리는 계정에는 남은 시간만 준다.
+        left = timeout - int(time.monotonic() - started)
+        if left < d.MIN_CONTINUE_SECONDS:
+            return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out,
+                    (f"[하네스] {label} {d.account_label(used)}에서 구독 사용량 한도에 걸렸습니다. "
+                     f"남은 시간이 {max(left, 0)}초뿐이라 다음 계정({d.account_label(i)})으로 이어 돌리지 않았습니다. "
+                     "'이어 하기'로 다시 부르면 처음부터 시간을 받습니다.")]
+        code_i, out_i = coder.run(name, Path(run["path"]), d.continue_prompt(prompt), left, review, account=account)
+        if d.login_failed(code_i, out_i) and not d.usage_limited(code_i, out_i):
+            notes.append(f"[하네스] {d.account_label(i)}의 로그인이 만료돼 건너뛰었습니다. 그 계정 폴더로 다시 로그인해 주세요.")
+            continue
+        notes.append(f"[하네스] {label} {d.account_label(used)}에서 구독 사용량 한도에 걸려 "
+                     f"다음 계정({d.account_label(i)})으로 이어 돌렸습니다.")
+        code, out, used = code_i, out_i, i
+        if not d.usage_limited(code, out):
+            return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out]
+    folder = d.ACCOUNT_FOLDER.get(name, name)
+    why = (f"계정 {len(accounts) + 1}개가 모두 한도에 걸렸거나 쓸 수 없습니다" if accounts
+           else f"이어 돌릴 추가 계정이 이 PC에 없습니다(홈 폴더의 {folder}-2 같은 폴더로 로그인하면 씁니다)")
+    return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out,
+            f"[하네스] {label}가 구독 사용량 한도에 걸렸습니다. {why}."]
 
 def session_actor() -> str:
     """Hermes가 명령 환경에 넘겨 주면 지금 말한 사람의 ID를 쓴다(--by보다 우선, 서로 다르면 거절)."""

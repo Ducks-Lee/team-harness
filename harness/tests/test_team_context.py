@@ -87,6 +87,55 @@ def test_collect_picks_project_sessions_redacts_skips_and_updates(tmp_path):
     assert m["sessions"]["kim/claude/s1.jsonl"]["status"] == "updated"
 
 
+def test_normalize_repo_url_matches_https_ssh_and_credentials():
+    same = ["https://github.com/Team/Repo.git", "git@github.com:team/repo.git",
+            "https://user:secret@github.com/team/repo/", "http://github.com/team/repo"]
+    assert {d.normalize_repo_url(u) for u in same} == {"github.com/team/repo"}
+    assert d.is_team_repo_url("git@github.com:team/repo.git", ["https://github.com/Team/Repo"])
+    assert not d.is_team_repo_url("https://github.com/team/repo-x", ["https://github.com/team/repo"])
+    assert not d.is_team_repo_url(None, ["https://github.com/team/repo"])
+
+
+def test_collect_picks_team_repo_sessions_outside_set_folders(tmp_path):
+    """작업 트리나 다른 위치에 받은 사본에서 연 대화도 원격 주소가 팀 저장소면 모은다."""
+    now = int(time.time() * 1000)
+    cfg = _make_sessions(tmp_path, now)
+    team, worktree, other = tmp_path / "team", tmp_path / "wt-llm", tmp_path / "private"
+    for folder, url in ((team, "https://github.com/team/repo.git"), (worktree, "git@github.com:team/repo.git"),
+                        (other, "https://github.com/me/private.git")):
+        folder.mkdir()
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+        subprocess.run(["git", "-C", str(folder), "remote", "add", "origin", url], check=True)
+    cfg["repoPaths"] = [str(team)]
+    claude, codex = Path(cfg["claudeProjectsDir"]), Path(cfg["codexSessionsDir"]) / "2026" / "12" / "16"
+    _session(claude / d.claude_folder_name(worktree) / "w.jsonl", [_user("작업 트리", str(worktree))], 3 * HOUR_MS, now)
+    _session(claude / d.claude_folder_name(other) / "p.jsonl", [_user("개인 저장소", str(other))], 3 * HOUR_MS, now)
+    _session(codex / "rollout-w.jsonl", [{"type": "session_meta", "payload": {"id": "cw", "cwd": str(worktree)}}],
+             3 * HOUR_MS, now)
+    gone = {"id": "cg", "cwd": "C:/removed-worktree", "git": {"repository_url": "https://github.com/team/repo"}}
+    _session(codex / "rollout-g.jsonl", [{"type": "session_meta", "payload": gone}], 3 * HOUR_MS, now)
+    priv = {"id": "cp", "cwd": "C:/x", "git": {"repository_url": "https://github.com/me/private"}}
+    _session(codex / "rollout-p.jsonl", [{"type": "session_meta", "payload": priv}], 3 * HOUR_MS, now)
+    # 대화에 개인 저장소 주소가 적혀 있으면, 그 폴더에 지금 팀 저장소 사본이 있어도 모으지 않는다.
+    moved = {"id": "cm", "cwd": str(worktree), "git": {"repository_url": "https://github.com/me/private"}}
+    _session(codex / "rollout-m.jsonl", [{"type": "session_meta", "payload": moved}], 3 * HOUR_MS, now)
+    # 첫 파일에 작업 폴더가 없어도 폴더 전체를 버리지 않는다.
+    late = claude / d.claude_folder_name(tmp_path / "wt-late")
+    (tmp_path / "wt-late").mkdir()
+    subprocess.run(["git", "init", "-q", str(tmp_path / "wt-late")], check=True)
+    subprocess.run(["git", "-C", str(tmp_path / "wt-late"), "remote", "add", "origin", "https://github.com/team/repo"],
+                   check=True)
+    _session(late / "a-empty.jsonl", [{"type": "summary"}], 3 * HOUR_MS, now)
+    _session(late / "b.jsonl", [_user("늦게 보임", str(tmp_path / "wt-late"))], 3 * HOUR_MS, now)
+    # 예전 동의로 켠 설정(범위 표시 없음)은 설정한 폴더 안만 모은다.
+    assert app.collect(cfg, files, now, "pc1")["new"] == 0
+    cfg["scope"] = d.SCOPE_TEAM_REPO
+    assert app.collect(cfg, files, now, "pc1")["new"] == 4  # 작업 폴더가 적히지 않은 파일은 예전처럼 모으지 않는다
+    saved = {p.relative_to(tmp_path / "archive").as_posix() for p in (tmp_path / "archive").rglob("*.jsonl")}
+    assert saved == {"kim/claude/w.jsonl", "kim/codex/cw.jsonl", "kim/codex/cg.jsonl",
+                     "kim/claude/b.jsonl"}
+
+
 def test_consent_enable_disable_and_collect_only_when_enabled(tmp_path):
     class FakeScheduler:
         def __init__(self):

@@ -45,16 +45,41 @@ def collect(cfg: dict, fs=files, now_ms: int | None = None, host: str | None = N
     repos = cfg["repoPaths"]
     claude_root = Path(cfg.get("claudeProjectsDir") or Path.home() / ".claude" / "projects")
     codex_root = Path(cfg.get("codexSessionsDir") or Path.home() / ".codex" / "sessions")
+    # 설정한 폴더 밖이어도 원격 주소가 팀 저장소면 모은다(작업 트리, 다른 위치에 받은 사본).
+    # 이 범위로 동의한 설정(scope)에서만 넓힌다. 예전 동의로 켠 PC는 설정한 폴더 안만 모은다.
+    wide = cfg.get("scope") == d.SCOPE_TEAM_REPO
+    urls = [u for u in (fs.remote_url(p) for p in repos) if u] if wide else []
+    remote_of: dict[str, str | None] = {}
+
+    def team_cwd(cwd, recorded_url=None) -> bool:
+        if d.is_project_cwd(cwd, repos):
+            return True
+        if not urls:
+            return False
+        if recorded_url:  # 대화에 적힌 저장소 주소가 있으면 그것만 본다(그 폴더에 나중에 받은 다른 저장소와 섞이지 않게)
+            return d.is_team_repo_url(recorded_url, urls)
+        if not isinstance(cwd, str) or not cwd:
+            return False
+        if cwd not in remote_of:
+            remote_of[cwd] = fs.remote_url(cwd)
+        return d.is_team_repo_url(remote_of[cwd], urls)
+
     candidates = []
     for folder in fs.list_dirs(claude_root):
+        sessions = fs.list_jsonl(claude_root / folder)
         if not d.is_project_claude_folder(folder, repos):  # 폴더 이름은 후보 찾기에만 쓴다
-            continue
-        for f in fs.list_jsonl(claude_root / folder):
-            if d.is_project_cwd(d.claude_cwd(fs.read_head(f["path"])), repos):
+            if not urls:
+                continue
+            # 이름이 맞지 않는 폴더는 작업 폴더가 처음 보이는 대화로 판정한다(폴더 하나는 작업 폴더 하나다).
+            first = next((c for f in sessions if (c := d.claude_cwd(fs.read_head(f["path"])))), None)
+            if not team_cwd(first):
+                continue
+        for f in sessions:
+            if team_cwd(d.claude_cwd(fs.read_head(f["path"]))):
                 candidates.append({**f, "source": "claude", "session_id": f["name"][: -len(".jsonl")]})
     for f in fs.walk_codex(codex_root):
         meta = d.parse_codex_meta(fs.first_line(f["path"]))
-        if meta and d.is_project_cwd(meta["cwd"], repos):
+        if meta and team_cwd(meta["cwd"], meta.get("repo_url")):
             sid = meta["id"] if meta["id"] is not None else f["name"][: -len(".jsonl")]
             candidates.append({**f, "source": "codex", "session_id": sid})
 
@@ -178,7 +203,7 @@ def enable(base: Path, member: str, repo_paths: list[str], archive_dir: str, at:
     if not ok:
         return 1, [f"작업 스케줄러에 등록하지 못해 켜지 않았다: {text}"]
     cfg = load_config(base)
-    cfg.update(enabled=True, member=member, repoPaths=list(repo_paths), archiveDir=archive_dir,
+    cfg.update(enabled=True, scope=d.SCOPE_TEAM_REPO, member=member, repoPaths=list(repo_paths), archiveDir=archive_dir,
                minIdleMinutes=min_idle, at=at, enabledAt=d.iso_ms(int(time.time() * 1000)))
     save_config(base, cfg)
     return 0, [f"켰다. 매일 {at}에 모은다. 지금 한 번 모으려면 cli.py collect를 실행한다"]

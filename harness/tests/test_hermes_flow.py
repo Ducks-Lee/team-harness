@@ -1227,3 +1227,147 @@ def test_task_template_file_passes_template_check():
     sections = d.parse_sections(text)
     assert sections.get("완료 기준") == ["… 결과가 있다. 확인: …"]
     assert d.template_problems(sections) == []
+
+
+# ---- 코딩 에이전트 한도 ----
+
+def test_usage_limited_reads_limit_messages_only_on_failure():
+    assert d.usage_limited(1, "You've hit your usage limit · resets 3pm")
+    assert d.usage_limited(1, "Claude AI usage limit reached|1798000000")
+    assert d.usage_limited(1, "ERROR: You've reached your usage limit. Increase your limits to continue using codex.")
+    assert d.usage_limited(1, '{"type":"usage_limit_reached"}')
+    assert not d.usage_limited(0, "You've hit your usage limit")  # 정상 종료 출력 속 낱말은 보지 않는다
+    assert not d.usage_limited(1, "AssertionError: rate limit test failed")
+    p = d.continue_prompt("테스트를 써라")
+    assert p.startswith("[이어 하기] 앞서 다른 구독 계정으로") and "git status" in p and p.endswith("테스트를 써라")
+
+
+def _coding_flow(monkeypatch, accounts=()):
+    from harness.hermes_flow import cli
+    flow, _plane, _git, store = make_flow([task(1)])
+    monkeypatch.setattr("harness.hermes_flow.coder.find_accounts", lambda name: list(accounts))
+    store.data["running"]["T-1"] = {"phase": "coding", "path": "work/t-1"}
+    return cli, flow
+
+
+LIMIT = "You've hit your usage limit"
+
+
+def test_run_coder_continues_with_next_account_on_usage_limit(monkeypatch):
+    cli, flow = _coding_flow(monkeypatch, ["acc-2", "acc-3"])
+    calls = []
+
+    def fake_run(name, workdir, prompt, timeout, review=False, account=None):
+        calls.append((name, account, prompt))
+        return (1, LIMIT) if account in (None, "acc-2") else (0, "끝")
+
+    monkeypatch.setattr("harness.hermes_flow.coder.run", fake_run)
+    monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    coder_name = flow.s.member.coder
+    assert [(c[0], c[1]) for c in calls] == [(coder_name, None), (coder_name, "acc-2"), (coder_name, "acc-3")]
+    assert calls[1][2].startswith("[이어 하기]") and calls[2][2].startswith("[이어 하기]")
+    assert out[0].endswith("기본 계정에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 1)으로 이어 돌렸습니다.")
+    assert out[1].endswith("추가 계정 1에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 2)으로 이어 돌렸습니다.")
+    assert out[2:] == ["[코딩 에이전트] 추가 계정 2 종료 코드 0", "끝"]
+
+
+def test_run_coder_stops_without_accounts_or_limit_and_skips_logged_out(monkeypatch):
+    cli, flow = _coding_flow(monkeypatch)
+    monkeypatch.setattr("harness.hermes_flow.coder.run", lambda *a, **k: (1, LIMIT))
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    assert "이어 돌릴 추가 계정이 이 PC에 없습니다" in out[-1]
+    monkeypatch.setattr("harness.hermes_flow.coder.run", lambda *a, **k: (1, "테스트 실패"))
+    assert cli.run_coder(flow, "T-1", "지시", 1500) == ["[코딩 에이전트] 종료 코드 1", "테스트 실패"]
+    cli, flow = _coding_flow(monkeypatch, ["acc-2"])
+    monkeypatch.setattr("harness.hermes_flow.coder.run", lambda *a, **k: (1, LIMIT))
+    monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: False)
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    assert out[0] == "[하네스] 추가 계정 1에 로그인 정보가 없어 건너뛰었습니다."
+    assert "계정 2개가 모두 한도에 걸렸거나 쓸 수 없습니다" in out[-1]
+
+
+def test_run_coder_skips_extra_account_with_expired_login(monkeypatch):
+    cli, flow = _coding_flow(monkeypatch, ["acc-2", "acc-3"])
+    results = {None: (1, LIMIT), "acc-2": (1, "Not logged in · Please run /login"), "acc-3": (0, "끝")}
+    monkeypatch.setattr("harness.hermes_flow.coder.run", lambda *a, account=None, **k: results[account])
+    monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    assert out[0].startswith("[하네스] 추가 계정 1의 로그인이 만료돼 건너뛰었습니다.")
+    assert out[1].endswith("기본 계정에서 구독 사용량 한도에 걸려 다음 계정(추가 계정 2)으로 이어 돌렸습니다.")
+    assert out[2:] == ["[코딩 에이전트] 추가 계정 2 종료 코드 0", "끝"]
+    assert d.login_failed(1, "Error: 401 Unauthorized") and not d.login_failed(0, "Not logged in")
+
+
+def test_run_coder_gives_next_account_only_the_time_left(monkeypatch):
+    cli, flow = _coding_flow(monkeypatch, ["acc-2"])
+    clock, timeouts = iter([0.0, 1000.0]), []
+
+    def fake_run(name, workdir, prompt, timeout, review=False, account=None):
+        timeouts.append(timeout)
+        return (1, LIMIT) if account is None else (0, "끝")
+
+    monkeypatch.setattr("harness.hermes_flow.cli.time.monotonic", lambda: next(clock))
+    monkeypatch.setattr("harness.hermes_flow.coder.run", fake_run)
+    monkeypatch.setattr("harness.hermes_flow.coder.logged_in", lambda name, account: True)
+    cli.run_coder(flow, "T-1", "지시", 1500)
+    assert timeouts == [1500, 500]
+    clock, timeouts[:] = iter([0.0, 1300.0]), []
+    out = cli.run_coder(flow, "T-1", "지시", 1500)
+    assert timeouts == [1500] and "남은 시간이 200초뿐이라 다음 계정(추가 계정 1)으로 이어 돌리지 않았습니다" in out[-1]
+
+
+def test_coder_run_sets_account_folder_for_each_agent(monkeypatch, tmp_path):
+    from harness.hermes_flow import coder
+    seen = []
+
+    class FakePopen:
+        returncode = 0
+
+        def __init__(self, *a, env=None, **k):
+            seen.append(env or {})
+
+        def communicate(self, text, timeout=None):
+            return "끝", ""
+
+    monkeypatch.setattr(coder.subprocess, "Popen", FakePopen)
+    coder.run("claude", tmp_path, "지시", 60, review=True, account="C:/acc-claude")
+    coder.run("codex", tmp_path, "지시", 60, review=True, account="C:/acc-codex")
+    coder.run("codex", tmp_path, "지시", 60, review=True)
+    assert seen[0]["CLAUDE_CONFIG_DIR"] == "C:/acc-claude"
+    assert seen[1]["CODEX_HOME"] == "C:/acc-codex" and seen[1]["UV_OFFLINE"] == "1"
+    assert seen[2].get("CODEX_HOME") == __import__("os").environ.get("CODEX_HOME")
+
+
+def test_coder_logged_in_reads_login_file(tmp_path):
+    from harness.hermes_flow import coder
+    assert not coder.logged_in("codex", str(tmp_path))
+    (tmp_path / "auth.json").write_text("{}", encoding="utf-8")
+    assert coder.logged_in("codex", str(tmp_path)) and not coder.logged_in("claude", str(tmp_path))
+
+
+def test_find_accounts_reads_home_folders_named_after_default(tmp_path):
+    from harness.hermes_flow import coder
+    for name in (".codex-3", ".codex-2", ".claude-2", ".codex", "codex-x"):
+        (tmp_path / name).mkdir()
+    (tmp_path / ".codex-file").write_text("", encoding="utf-8")
+    assert coder.find_accounts("codex", tmp_path) == [str(tmp_path / ".codex-2"), str(tmp_path / ".codex-3")]
+    assert coder.find_accounts("claude", tmp_path) == [str(tmp_path / ".claude-2")]
+    assert coder.find_accounts("codex", tmp_path / "none") == []
+
+
+def test_coder_run_keeps_limit_notice_cut_from_output_tail(monkeypatch, tmp_path):
+    from harness.hermes_flow import coder
+
+    class FakePopen:
+        returncode = 1
+
+        def __init__(self, *a, **k):
+            pass
+
+        def communicate(self, text, timeout=None):
+            return "You've hit your usage limit\n" + "로그 " * 5000, ""
+
+    monkeypatch.setattr(coder.subprocess, "Popen", FakePopen)
+    code, out = coder.run("claude", tmp_path, "지시", 60)
+    assert "hit your usage limit" not in out and out.endswith(d.LIMIT_NOTE) and d.usage_limited(code, out)

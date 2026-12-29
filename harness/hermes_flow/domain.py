@@ -13,6 +13,9 @@ SCOPE_SECTIONS = ("고칠 폴더", "손댈 범위")  # 손댈 범위는 예전 �
 TARGETS = ("cluster", "storage_vm", "training_ec2")
 TARGET_NAMES = {"cluster": "클러스터", "storage_vm": "저장소 가상 머신", "training_ec2": "학습용 EC2"}
 MAX_PARALLEL = 3
+CODER_NAMES = {"claude": "Claude Code", "codex": "Codex"}
+# 구독 사용량 한도 안내(설치된 claude.exe, codex.exe에 들어 있는 문구). 종료 코드가 0이 아닐 때만 본다.
+_USAGE_LIMIT = re.compile(r"(hit|reached) your (usage |session |weekly )?limit|usage[ _]limit[ _]reached", re.IGNORECASE)
 MAX_CANDIDATES = 4  # Discord 선택 버튼이 4개까지라 후보도 4개까지 보인다
 MAX_RESERVATION_HOURS = 8
 HEARTBEAT_STALE_MINUTES = 15
@@ -538,3 +541,41 @@ def reinstall_lines(rc: int, output: str) -> list[str]:
     if any(x.startswith("[썼다]") and x.rstrip().endswith(".env") for x in lines):
         out.append("Hermes를 다시 켜야 적용되는 설정이 바뀌었습니다. 진행 중인 태스크가 없을 때 hermes gateway restart를 실행해 주세요")
     return out
+
+
+# ---- 코딩 에이전트 한도 ----
+
+def usage_limited(code: int, output: str) -> bool:
+    """코딩 에이전트가 구독 사용량 한도에 걸려 멈췄는지. 정상 종료한 출력 속 같은 낱말은 보지 않는다."""
+    return code != 0 and bool(_USAGE_LIMIT.search(output or ""))
+
+
+_LOGIN_FAILED = re.compile(r"not logged in|please run /login|oauth token (has )?expired|invalid api key|"
+                           r"401 unauthorized|authentication_error|refresh token", re.IGNORECASE)
+
+
+def login_failed(code: int, output: str) -> bool:
+    """추가 계정의 로그인이 없거나 만료돼 에이전트가 돌지 못했는지. 그 계정은 건너뛰고 다음 계정으로 간다."""
+    return code != 0 and bool(_LOGIN_FAILED.search(output or ""))
+
+
+MIN_CONTINUE_SECONDS = 300  # 남은 시간이 이보다 적으면 다른 계정으로 이어 돌려도 끝내지 못하므로 멈추고 알린다
+LIMIT_NOTE = "[하네스] 출력에서 구독 사용량 한도 안내를 찾았습니다(usage limit reached)"
+
+
+# 같은 에이전트를 다른 구독 계정으로 돌릴 때 바꾸는 환경 변수와, 그 계정 폴더에 로그인 정보가 있는지 볼 파일
+ACCOUNT_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+LOGIN_FILE = {"claude": ".credentials.json", "codex": "auth.json"}
+ACCOUNT_FOLDER = {"claude": ".claude", "codex": ".codex"}  # 기본 계정 폴더 이름. 추가 계정은 이 이름 뒤에 "-2"처럼 붙인다
+
+
+def account_label(index: int) -> str:
+    """0은 이 PC에 원래 로그인한 계정, 1부터는 추가 계정."""
+    return "기본 계정" if index == 0 else f"추가 계정 {index}"
+
+
+def continue_prompt(prompt: str) -> str:
+    """한도에 걸린 계정의 일을 다른 계정이 이어 받을 때 붙이는 안내."""
+    return ("[이어 하기] 앞서 다른 구독 계정으로 같은 지시를 받아 일하다 사용량 한도에 걸려 멈췄다. "
+            "먼저 `git status`와 `git log --oneline -5`로 이미 한 일(고친 파일, 커밋)을 확인하고, "
+            "끝난 일은 다시 하지 말고 남은 일부터 이어 한다.\n\n" + prompt)

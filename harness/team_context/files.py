@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,20 @@ def sha256(text: str) -> str:
 
 def _mtime_ms(path: Path) -> float:
     return path.stat().st_mtime_ns / 1e6
+
+
+def remote_url(folder) -> str | None:
+    """폴더가 속한 git 저장소의 origin 주소. 폴더가 없거나 git 저장소가 아니면 None."""
+    if not folder or not Path(folder).is_dir():
+        return None
+    try:
+        out = subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.strip() or None
 
 
 def list_dirs(root: Path) -> list[str]:

@@ -13,6 +13,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from harness.hermes_flow.domain import (
+    ACCOUNT_ENV,
+    ACCOUNT_FOLDER,
+    LIMIT_NOTE,
+    LOGIN_FILE,
+    usage_limited,
+)
+
 TEST_COMMAND = "uv run --no-project --with pytest python -m pytest"
 CLAUDE_ALLOWED = ("Read", "Glob", "Grep", "Edit", "Write",
                   "Bash(uv run:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(pytest:*)",
@@ -64,6 +72,22 @@ def _exe(name: str) -> str:
     return shutil.which(name) or name
 
 
+def find_accounts(coder: str, home: Path | None = None) -> list[str]:
+    """홈 폴더에서 추가 계정 폴더(.codex-2, .claude-2처럼 기본 폴더 이름 뒤에 '-'를 붙인 폴더)를 이름 순으로 찾는다.
+    로그인만 하면 따로 등록하지 않아도 쓴다."""
+    root = home or Path.home()
+    prefix = ACCOUNT_FOLDER[coder] + "-"
+    try:
+        return sorted(str(e) for e in root.iterdir() if e.is_dir() and e.name.startswith(prefix))
+    except OSError:
+        return []
+
+
+def logged_in(coder: str, account: str) -> bool:
+    """추가 계정 폴더에 로그인 정보 파일이 있는가. 파일이 있어도 로그인이 만료됐을 수는 있다."""
+    return (Path(account) / LOGIN_FILE[coder]).is_file()
+
+
 def claude_args(review: bool = False) -> list[str]:
     if review:
         return [_exe("claude"), "-p", "--permission-mode", "default", "--tools", REVIEW_TOOLS,
@@ -113,8 +137,10 @@ def _combine(stdout: str, stderr: str) -> str:
     return f"{out}\n[오류 출력 끝부분]\n{err[-STDERR_TAIL:]}" if err else out
 
 
-def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = False) -> tuple[int, str]:
-    """에이전트를 돌리고 (종료 코드, 출력 끝부분)을 돌려준다. 지시는 표준 입력으로 넘긴다."""
+def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = False,
+        account: str | None = None) -> tuple[int, str]:
+    """에이전트를 돌리고 (종료 코드, 출력 끝부분)을 돌려준다. 지시는 표준 입력으로 넘긴다.
+    account: 추가 계정 폴더. 주면 그 폴더에 로그인한 구독 계정으로 돌린다(비우면 이 PC의 기본 계정)."""
     text = with_review_rules(prompt) if review else with_rules(prompt, coder)
     if coder == "claude":
         args = claude_args(review)
@@ -126,6 +152,8 @@ def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = Fal
                                  check=False).stdout.strip()
         args = [*codex_args(workdir, git_dir, uv_cache=_uv_cache_dir()), "-"]
     env = codex_env() if coder == "codex" else None
+    if account:
+        env = {**(env or os.environ), ACCOUNT_ENV[coder]: account}
     try:
         proc = subprocess.Popen(args, cwd=workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env)
@@ -141,6 +169,9 @@ def run(coder: str, workdir: Path, prompt: str, timeout: int, review: bool = Fal
             pass
         return 124, f"코딩 에이전트가 {timeout}초 안에 끝나지 않아 멈췄습니다"
     out = _combine(stdout, stderr)
+    # 출력 끝부분만 돌려주므로, 한도 안내가 잘려 나갈 수 있다. 자르기 전 전체에서 찾아 한 줄로 남긴다.
+    if usage_limited(proc.returncode, stdout + "\n" + stderr) and not usage_limited(proc.returncode, out):
+        out = f"{out}\n{LIMIT_NOTE}"
     if coder == "codex" and not review and proc.returncode == 0:
         note = commit_for_codex(workdir, stdout)
         out = f"{out}\n{note}" if note else out
