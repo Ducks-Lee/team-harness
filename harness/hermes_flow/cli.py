@@ -56,8 +56,8 @@ def notify_channel(channel_id: str, text: str) -> list[str]:
         r = subprocess.run([*find_hermes(), "send", "-q", "-t", f"discord:{channel_id}", text],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return [f"(채널에 시작 알림을 보내지 못했습니다: {e})"]
-    return [] if r.returncode == 0 else [f"(채널에 시작 알림을 보내지 못했습니다: {(r.stderr or r.stdout).strip()[:200]})"]
+        return [f"(채널에 알림을 보내지 못했습니다: {e})"]
+    return [] if r.returncode == 0 else [f"(채널에 알림을 보내지 못했습니다: {(r.stderr or r.stdout).strip()[:200]})"]
 
 
 SUMMARY_TOOLSETS = "todo"  # 요약 AI에게 주는 도구 묶음: 할 일 목록뿐. 터미널, 파일, Plane, 메시지 도구는 없다
@@ -81,7 +81,7 @@ def summarize(name: str, lines: list[str], timeout: int = 300) -> list[str]:
     answer = w.clean_answer(r.stdout)
     if r.returncode == 0 and answer:
         return [answer]
-    reason = (r.stderr or r.stdout).strip()[-200:] or "빈 답"
+    reason = d.summary_failure_reason(r.returncode, r.stdout, r.stderr)
     return ["**변동 알림**(요약하지 못해 바뀐 것을 그대로 보냅니다)", *lines, f"(요약 실패: {reason})"]
 
 
@@ -187,8 +187,10 @@ def run_coder(flow: Flow, ref: str, prompt: str, timeout: int, review: bool = Fa
     folder = d.ACCOUNT_FOLDER.get(name, name)
     why = (f"계정 {len(accounts) + 1}개가 모두 한도에 걸렸거나 쓸 수 없습니다" if accounts
            else f"이어 돌릴 추가 계정이 이 PC에 없습니다(홈 폴더의 {folder}-2 같은 폴더로 로그인하면 씁니다)")
+    # Hermes 자신도 같은 구독이 바닥났으면 이 결과를 채널에 올리지 못하므로, AI를 거치지 않고 바로 알린다.
+    sent = notify_channel(flow.s.member.channel_id, d.limit_notice(ref, label, why))
     return [*notes, f"[코딩 에이전트] {d.account_label(used)} 종료 코드 {code}", out,
-            f"[하네스] {label}가 구독 사용량 한도에 걸렸습니다. {why}."]
+            f"[하네스] {label}가 구독 사용량 한도에 걸렸습니다. {why}.", *sent]
 
 def session_actor() -> str:
     """Hermes가 명령 환경에 넘겨 주면 지금 말한 사람의 ID를 쓴다(--by보다 우선, 서로 다르면 거절)."""

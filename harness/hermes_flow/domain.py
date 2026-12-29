@@ -559,6 +559,26 @@ def login_failed(code: int, output: str) -> bool:
     return code != 0 and bool(_LOGIN_FAILED.search(output or ""))
 
 
+def summary_failure_reason(code: int, stdout: str, stderr: str) -> str:
+    """변동 알림 요약(hermes chat)이 답을 못 냈을 때 보여 줄 이유. 대화 번호 줄은 이유가 아니므로 뺀다."""
+    text = "\n".join(x for x in f"{stdout or ''}\n{stderr or ''}".splitlines()
+                     if x.strip() and not x.startswith("session_id:")).strip()
+    if _USAGE_LIMIT.search(text):
+        return "Hermes의 ChatGPT 사용량 한도에 걸려 요약하지 못했습니다. 한도가 풀리면 다시 요약합니다"
+    if _LOGIN_FAILED.search(text):
+        return "Hermes의 ChatGPT 로그인이 없거나 만료됐습니다. hermes auth status openai-codex 로 확인합니다"
+    if not text:
+        return (f"AI가 빈 답을 냈습니다(종료 코드 {code}). Hermes의 ChatGPT 사용량 한도나 로그인을 확인합니다"
+                "(hermes auth status openai-codex)")
+    return text[-200:]
+
+
+def limit_notice(ref: str, coder_label: str, why: str) -> str:
+    """코딩 에이전트가 모든 계정에서 한도에 걸렸을 때 담당자 채널에 바로 보내는 글(Hermes AI를 거치지 않는다)."""
+    return (f"[하네스] {ref} 코딩 에이전트({coder_label})가 구독 사용량 한도에 걸려 멈췄습니다. {why}. "
+            "한도가 풀리면 태스크 스레드에서 '이어 하기'라고 보내 다시 시작합니다.")
+
+
 MIN_CONTINUE_SECONDS = 300  # 남은 시간이 이보다 적으면 다른 계정으로 이어 돌려도 끝내지 못하므로 멈추고 알린다
 LIMIT_NOTE = "[하네스] 출력에서 구독 사용량 한도 안내를 찾았습니다(usage limit reached)"
 

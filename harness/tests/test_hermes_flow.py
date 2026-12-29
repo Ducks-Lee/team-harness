@@ -1219,6 +1219,13 @@ def test_watch_summary_runs_ai_without_tools_and_falls_back(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 1, "", "로그인 만료"))
     out = cli.summarize("나", ["- 바뀐 것"])
     assert "그대로 보냅니다" in out[0] and "- 바뀐 것" in out and "로그인 만료" in out[-1]
+    # 답 없이 대화 번호만 남으면 번호가 아니라 빈 답이라고 알린다(이재원 PC에서 본 경우)
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 0, "", "\nsession_id: local-1\n"))
+    out = cli.summarize("나", ["- 바뀐 것"])
+    assert "session_id" not in out[-1] and "AI가 빈 답을 냈습니다(종료 코드 0)" in out[-1]
+    monkeypatch.setattr(subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
+        args, 1, "", "You've hit your usage limit\nsession_id: local-2"))
+    assert "ChatGPT 사용량 한도에 걸려 요약하지 못했습니다" in cli.summarize("나", ["- 바뀐 것"])[-1]
 
 
 def test_task_template_file_passes_template_check():
@@ -1246,6 +1253,8 @@ def _coding_flow(monkeypatch, accounts=()):
     from harness.hermes_flow import cli
     flow, _plane, _git, store = make_flow([task(1)])
     monkeypatch.setattr("harness.hermes_flow.coder.find_accounts", lambda name: list(accounts))
+    monkeypatch.setattr(cli, "SENT", [], raising=False)  # 채널로 바로 보낸 글. 시험 중에 실제 Discord로 보내지 않게 가짜로 바꾼다
+    monkeypatch.setattr(cli, "notify_channel", lambda channel, text: cli.SENT.append((channel, text)) or [])
     monkeypatch.setattr("harness.hermes_flow.coder.new_session", lambda *a: None)  # 이어 할 대화가 없는 경우가 기본
     monkeypatch.setattr("harness.hermes_flow.coder.session_files", lambda *a: set())
     store.data["running"]["T-1"] = {"phase": "coding", "path": "work/t-1"}
@@ -1279,6 +1288,8 @@ def test_run_coder_stops_without_accounts_or_limit_and_skips_logged_out(monkeypa
     monkeypatch.setattr("harness.hermes_flow.coder.run", lambda *a, **k: (1, LIMIT))
     out = cli.run_coder(flow, "T-1", "지시", 1500)
     assert "이어 돌릴 추가 계정이 이 PC에 없습니다" in out[-1]
+    assert len(cli.SENT) == 1 and cli.SENT[0][0] == flow.s.member.channel_id
+    assert cli.SENT[0][1].startswith("[하네스] T-1 코딩 에이전트(") and "'이어 하기'" in cli.SENT[0][1]
     monkeypatch.setattr("harness.hermes_flow.coder.run", lambda *a, **k: (1, "테스트 실패"))
     assert cli.run_coder(flow, "T-1", "지시", 1500) == ["[코딩 에이전트] 종료 코드 1", "테스트 실패"]
     cli, flow = _coding_flow(monkeypatch, ["acc-2"])
